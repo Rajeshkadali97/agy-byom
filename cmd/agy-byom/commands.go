@@ -315,7 +315,7 @@ func cmdAddProvider(args []string) error {
 		authType = p.AuthType
 	}
 	if authType == "" {
-		if api == "anthropic-messages" {
+		if api == "anthropic-messages" || api == "gemini-native" {
 			authType = "apiKey"
 		} else {
 			authType = "bearer"

@@ -5919,7 +5919,8 @@ function renderModelRow(p, m, mi) {
   const key = p.id + '::' + m.id;
   const advOpen = !!state.openModel[key];
   const test = state.modelTest[key];
-  const mode = m.thinking?.mode || (m.reasoning ? 'anthropic-adaptive' : 'off');
+  const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
+  const mode = m.thinking?.mode || (m.reasoning ? defaultThinkingMode : 'off');
   const pills =
     '<span class="badge b-gray">' + fmt(m.contextWindow || 0) + '</span>' +
     (m.hidden ? '<span class="badge b-gray">' + esc(t('model.badge_hidden')) + '</span>' : '') +
@@ -6265,10 +6266,11 @@ function bindProviderEvents() {
       p.models = p.models || [];
       if (p.models.some((m) => m.id === id)) { toast(t('model.already_exists', { id }), 'err'); return; }
       const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro';
+      const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
       p.models.push({
         id, alias: uniqueAlias(id), name: id, enabled: true,
         inputs: ['text'], reasoning: isReasoning,
-        thinking: { mode: isReasoning ? 'anthropic-adaptive' : 'off', efforts: ['low', 'medium', 'high'], defaultLevel: 'high' },
+        thinking: { mode: isReasoning ? defaultThinkingMode : 'off', efforts: ['low', 'medium', 'high'], defaultLevel: 'high' },
         contextWindow: 128000, maxTokens: 16384, defaultMaxOut: 8192, supportsTools: true,
       });
       quickInput.value = '';
@@ -6290,12 +6292,13 @@ function bindProviderEvents() {
         const isGeminiModel = (p.baseUrl || '').toLowerCase().includes('generativelanguage.googleapis.com') && String(dm.id || '').toLowerCase().includes('gemini');
         const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || isGeminiModel;
         const modelReasoning = dm.reasoning !== undefined ? dm.reasoning !== false : isReasoning;
+        const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
         const efforts = (dm.reasoningEfforts && dm.reasoningEfforts.length) ? dm.reasoningEfforts : ['low', 'medium', 'high'];
         p.models.push({
           id: dm.id, alias: uniqueAlias(dm.id), name: dm.name || dm.id, enabled: true,
           inputs: (dm.inputs && dm.inputs.length) ? dm.inputs : ['text'],
           reasoning: modelReasoning,
-          thinking: { mode: modelReasoning ? 'anthropic-adaptive' : 'off', efforts, defaultLevel: dm.defaultEffort || 'high' },
+          thinking: { mode: modelReasoning ? defaultThinkingMode : 'off', efforts, defaultLevel: dm.defaultEffort || 'high' },
           contextWindow: dm.contextWindow || (isGeminiModel ? 1000000 : 128000), maxTokens: dm.maxTokens || (isGeminiModel ? 65536 : 16384), defaultMaxOut: Math.min(dm.maxTokens || (isGeminiModel ? 16384 : 8192), 16384), supportsTools: dm.supportsTools !== false,
           ...(dm.pricing ? { pricing: { ...dm.pricing } } : {}),
         });
@@ -7388,6 +7391,7 @@ function addProviderPreset(kind) {
   const fallbackReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || !!p.reasoning;
   const defaults = p.defaultModels || (p.model ? [{ id: p.model, name: p.model, inputs: ['text'], reasoning: fallbackReasoning, contextWindow: p.contextWindow || 200000, maxTokens: p.maxTokens || 32768, defaultMaxOut: 16384, supportsTools: true }] : []);
   const aliases = new Set();
+  const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
   const models = defaults.map((m) => ({
     ...m,
     alias: uniqueAlias(m.alias || m.id, '', aliases),
@@ -7397,7 +7401,7 @@ function addProviderPreset(kind) {
     reasoning: !!m.reasoning,
     thinking: {
       ...m.thinking,
-      mode: m.thinking?.mode || (m.reasoning ? 'anthropic-adaptive' : 'off'),
+      mode: m.thinking?.mode || (m.reasoning ? defaultThinkingMode : 'off'),
       efforts: m.thinking?.efforts?.length ? [...m.thinking.efforts] : ['low', 'medium', 'high'],
       defaultLevel: m.thinking?.defaultLevel || 'high',
     },

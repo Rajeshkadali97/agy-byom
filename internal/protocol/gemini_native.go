@@ -163,11 +163,9 @@ func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) 
 
 	effort := strings.ToLower(strings.TrimSpace(opts.EffortOverride))
 	incomingBudget := 0
-	if req != nil && req.GenerationConfig != nil && req.GenerationConfig.ThinkingConfig != nil {
+	if effort == "" && req != nil && req.GenerationConfig != nil && req.GenerationConfig.ThinkingConfig != nil {
 		tc := req.GenerationConfig.ThinkingConfig
-		if effort == "" {
-			effort = strings.ToLower(strings.TrimSpace(tc.ThinkingLevel))
-		}
+		effort = strings.ToLower(strings.TrimSpace(tc.ThinkingLevel))
 		if tc.ThinkingBudget > 0 {
 			incomingBudget = tc.ThinkingBudget
 		}
@@ -195,8 +193,8 @@ func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) 
 		if budget <= 0 {
 			budget = opts.Model.Thinking.BudgetTokens
 		}
-		if budget <= 0 && opts.EffortOverride != "" {
-			budget = effortToBudget(opts.EffortOverride)
+		if budget <= 0 && effort != "" {
+			budget = effortToBudget(effort)
 		}
 		if budget <= 0 {
 			return nil
@@ -341,6 +339,8 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 	var usage UsageSnapshot
 	sawValidEvent := false
 	var lastMalformed string
+	var nonSSEBuf bytes.Buffer
+	const maxNonSSEBytes = 8192
 
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
@@ -348,6 +348,17 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
+			if !sawValidEvent && line != "" && nonSSEBuf.Len() < maxNonSSEBytes {
+				remain := maxNonSSEBytes - nonSSEBuf.Len()
+				if len(line) > remain {
+					nonSSEBuf.WriteString(line[:remain])
+				} else {
+					nonSSEBuf.WriteString(line)
+					if nonSSEBuf.Len() < maxNonSSEBytes {
+						nonSSEBuf.WriteByte('\n')
+					}
+				}
+			}
 			continue
 		}
 		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
@@ -359,7 +370,7 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 			return usage, err
 		}
 		var chunk GeminiResponse
-		if err := json.Unmarshal(raw, &chunk); err != nil {
+		if err := json.Unmarshal(raw, &chunk); err != nil || !hasGeminiResponseContent(&chunk) {
 			lastMalformed = payload
 			continue
 		}
@@ -376,12 +387,24 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 		return usage, fmt.Errorf("read gemini stream: %w", err)
 	}
 	if !sawValidEvent {
+		if nonSSEBuf.Len() > 0 {
+			if err := parseGeminiErrorJSON(bytes.TrimSpace(nonSSEBuf.Bytes())); err != nil {
+				return usage, err
+			}
+		}
 		if lastMalformed != "" {
 			return usage, fmt.Errorf("malformed gemini SSE stream: %s", truncate(lastMalformed, 200))
 		}
 		return usage, errors.New("empty gemini SSE stream")
 	}
 	return usage, nil
+}
+
+func hasGeminiResponseContent(resp *GeminiResponse) bool {
+	if resp == nil {
+		return false
+	}
+	return len(resp.Candidates) > 0 || resp.UsageMetadata != nil || resp.ResponseID != "" || resp.ModelVersion != ""
 }
 
 func extractGeminiNativeUsage(resp *GeminiResponse, usage *UsageSnapshot) {

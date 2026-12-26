@@ -262,6 +262,12 @@ func TestGeminiToGeminiNativeThinkingModes(t *testing.T) {
 			wantBudget: 4096,
 		},
 		{
+			name:       "enabled with EffortOverride ignores incoming budget and uses override",
+			model:      config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "enabled"}},
+			override:   "low",
+			wantBudget: 2048,
+		},
+		{
 			name:     "enabled with off override omits",
 			model:    config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "enabled", BudgetTokens: 8192}},
 			override: "off",
@@ -295,6 +301,18 @@ func TestGeminiToGeminiNativeThinkingModes(t *testing.T) {
 				t.Fatalf("must not set both thinkingLevel and thinkingBudget: %+v", got)
 			}
 		})
+	}
+
+	// enabled with only DefaultLevel (and no incoming budget) falls back to effortToBudget.
+	noBudgetReq := &GeminiRequest{Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{{Text: "hi"}}}}}
+	outFallback, err := GeminiToGeminiNative(noBudgetReq, TranslateOptions{
+		Model: config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "enabled", DefaultLevel: "medium"}},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tc := outFallback.GenerationConfig.ThinkingConfig; tc == nil || !tc.IncludeThoughts || tc.ThinkingBudget != 8192 || tc.ThinkingLevel != "" {
+		t.Fatalf("expected budget=8192 from DefaultLevel=medium, got %+v", tc)
 	}
 }
 
@@ -436,5 +454,17 @@ func TestStreamGeminiNativeToGemini(t *testing.T) {
 	// Malformed stream error
 	if _, err := StreamGeminiNativeToGemini(strings.NewReader("data: {not-json}\n"), &bytes.Buffer{}, nil, "gn/gemini"); err == nil {
 		t.Fatal("expected error for malformed SSE stream")
+	}
+	// Empty JSON object and null chunks must not be treated as valid events
+	if _, err := StreamGeminiNativeToGemini(strings.NewReader("data: {}\n"), &bytes.Buffer{}, nil, "gn/gemini"); err == nil || !strings.Contains(err.Error(), "malformed") {
+		t.Fatalf("expected malformed error for {} SSE chunk, got %v", err)
+	}
+	if _, err := StreamGeminiNativeToGemini(strings.NewReader("data: null\n"), &bytes.Buffer{}, nil, "gn/gemini"); err == nil || !strings.Contains(err.Error(), "malformed") {
+		t.Fatalf("expected malformed error for null SSE chunk, got %v", err)
+	}
+	// Non-SSE HTTP 200 JSON error body should surface the upstream error message
+	nonSSEErr := `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota exceeded"}}`
+	if _, err := StreamGeminiNativeToGemini(strings.NewReader(nonSSEErr), &bytes.Buffer{}, nil, "gn/gemini"); err == nil || !strings.Contains(err.Error(), "quota exceeded") {
+		t.Fatalf("expected upstream error message for non-SSE JSON error body, got %v", err)
 	}
 }

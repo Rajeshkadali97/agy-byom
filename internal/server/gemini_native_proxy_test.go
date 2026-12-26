@@ -96,10 +96,30 @@ func TestGeminiNativeProxyAuthAndUnary(t *testing.T) {
 		apiKey     string
 		wantGoog   string
 		wantBearer string
+		wantNoAuth bool
+		customHdrs map[string]string
 	}{
-		{name: "apiKey uses x-goog-api-key", authType: "apiKey", apiKey: "gem-secret", wantGoog: "gem-secret"},
-		{name: "bearer uses Authorization", authType: "bearer", apiKey: "tok-secret", wantBearer: "Bearer tok-secret"},
-		{name: "none sends no auth header", authType: "none", apiKey: ""},
+		{
+			name:       "apiKey uses x-goog-api-key",
+			authType:   "apiKey",
+			apiKey:     "gem-secret",
+			wantGoog:   "gem-secret",
+			customHdrs: map[string]string{"X-Custom-Test": "yes", "x-goog-api-key": "should-not-override-apikey"},
+		},
+		{
+			name:       "bearer uses Authorization",
+			authType:   "bearer",
+			apiKey:     "tok-secret",
+			wantBearer: "Bearer tok-secret",
+			customHdrs: map[string]string{"X-Custom-Test": "yes"},
+		},
+		{
+			name:       "none sends no auth header",
+			authType:   "none",
+			apiKey:     "ignored-secret",
+			wantNoAuth: true,
+			customHdrs: map[string]string{"X-Custom-Test": "yes"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotPath, gotGoog, gotAuth, gotCustom, gotAPIKey string
@@ -127,7 +147,7 @@ func TestGeminiNativeProxyAuthAndUnary(t *testing.T) {
 				BaseURL:       upstream.URL,
 				AuthType:      tc.authType,
 				APIKey:        config.NewSecret(tc.apiKey),
-				CustomHeaders: map[string]string{"X-Custom-Test": "yes", "x-goog-api-key": "should-not-override-apikey"},
+				CustomHeaders: tc.customHdrs,
 				Models: []config.ModelConfig{{
 					ID:            "antigravity/gemini-helium-high",
 					Alias:         "gemini-helium-high",
@@ -159,6 +179,9 @@ func TestGeminiNativeProxyAuthAndUnary(t *testing.T) {
 			}
 			if gotPath != "/v1beta/models/antigravity/gemini-helium-high:generateContent" {
 				t.Fatalf("upstream path = %q", gotPath)
+			}
+			if tc.wantNoAuth && (gotGoog != "" || gotAuth != "" || gotAPIKey != "") {
+				t.Fatalf("expected no auth headers for auth=none, got x-goog-api-key=%q Authorization=%q x-api-key=%q", gotGoog, gotAuth, gotAPIKey)
 			}
 			if tc.wantGoog != "" && gotGoog != tc.wantGoog {
 				t.Fatalf("x-goog-api-key = %q, want %q", gotGoog, tc.wantGoog)
@@ -297,5 +320,91 @@ func TestGeminiNativeProxyRecordsBreakerAndTelemetry(t *testing.T) {
 	summary := srv.telemetry.Summary(10)
 	if summary.TotalRequests < 2 {
 		t.Fatalf("expected telemetry for both failed and fallback requests, got %+v", summary)
+	}
+}
+
+func TestGeminiNativeTestProviderAndTestTools(t *testing.T) {
+	var gotPaths []string
+	var gotGoog []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.URL.Path)
+		gotGoog = append(gotGoog, r.Header.Get("x-goog-api-key"))
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(body), "ping_check") {
+			_, _ = io.WriteString(w, `{"responseId":"tool1","candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"id":"fc1","name":"ping_check","args":{"status":"ok"}}}]}}],"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":6}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"responseId":"probe1","candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"text":"OK"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"cachedContentTokenCount":3}}`)
+	}))
+	defer upstream.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Providers = []config.ProviderConfig{{
+		ID:       "gn",
+		Name:     "Gemini Native",
+		Enabled:  true,
+		API:      "gemini-native",
+		BaseURL:  upstream.URL,
+		AuthType: "apiKey",
+		APIKey:   config.NewSecret("gem-probe-key"),
+		Models: []config.ModelConfig{{
+			ID:            "gemini-helium-high",
+			Alias:         "gemini-helium-high",
+			Name:          "Gemini Helium High",
+			Enabled:       true,
+			Reasoning:     true,
+			SupportsTools: true,
+			ContextWindow: 200000,
+			MaxTokens:     16384,
+			DefaultMaxOut: 8192,
+			Thinking:      config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "low"},
+		}},
+	}}
+
+	srv := newGeminiNativeTestServer(t, cfg)
+
+	// 1. TestProvider
+	probeReq := httptest.NewRequest(http.MethodPost, "/api/v1/providers/test", strings.NewReader(`{"providerId":"gn","modelId":"gemini-helium-high"}`))
+	probeReq.Header.Set("Content-Type", "application/json")
+	probeReq.Host = "127.0.0.1:24180"
+	probeRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(probeRec, probeReq)
+	if probeRec.Code != http.StatusOK {
+		t.Fatalf("probe status = %d body = %s", probeRec.Code, probeRec.Body.String())
+	}
+	var probeOut map[string]any
+	if err := json.Unmarshal(probeRec.Body.Bytes(), &probeOut); err != nil {
+		t.Fatalf("decode probe: %v", err)
+	}
+	if ok, _ := probeOut["ok"].(bool); !ok {
+		t.Fatalf("probe failed: %+v", probeOut)
+	}
+	if probeOut["responseId"] != "probe1" || probeOut["inputTokens"] != float64(10) || probeOut["outputTokens"] != float64(2) {
+		t.Fatalf("unexpected probe response: %+v", probeOut)
+	}
+
+	// 2. TestTools
+	toolReq := httptest.NewRequest(http.MethodPost, "/api/v1/providers/test-tools", strings.NewReader(`{"providerId":"gn","modelId":"gemini-helium-high"}`))
+	toolReq.Header.Set("Content-Type", "application/json")
+	toolReq.Host = "127.0.0.1:24180"
+	toolRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(toolRec, toolReq)
+	if toolRec.Code != http.StatusOK {
+		t.Fatalf("tool test status = %d body = %s", toolRec.Code, toolRec.Body.String())
+	}
+	var toolOut map[string]any
+	if err := json.Unmarshal(toolRec.Body.Bytes(), &toolOut); err != nil {
+		t.Fatalf("decode tool test: %v", err)
+	}
+	if ok, _ := toolOut["ok"].(bool); !ok || toolOut["toolName"] != "ping_check" {
+		t.Fatalf("unexpected tool test response: %+v", toolOut)
+	}
+
+	if len(gotPaths) != 2 || gotPaths[0] != "/v1beta/models/gemini-helium-high:generateContent" || gotPaths[1] != "/v1beta/models/gemini-helium-high:generateContent" {
+		t.Fatalf("unexpected upstream paths: %v", gotPaths)
+	}
+	if gotGoog[0] != "gem-probe-key" || gotGoog[1] != "gem-probe-key" {
+		t.Fatalf("unexpected x-goog-api-key headers: %v", gotGoog)
 	}
 }
