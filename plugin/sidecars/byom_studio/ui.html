@@ -5850,6 +5850,7 @@ function renderProviders() {
                     '<option value="anthropic-messages" ' + (p.api === 'anthropic-messages' ? 'selected' : '') + '>anthropic-messages (/v1/messages)</option>' +
                     '<option value="openai-compatible" ' + (p.api === 'openai-compatible' ? 'selected' : '') + '>openai-compatible (/v1/chat/completions)</option>' +
                     '<option value="openai-responses" ' + (p.api === 'openai-responses' ? 'selected' : '') + '>openai-responses (/v1/responses)</option>' +
+                    '<option value="gemini-native" ' + (p.api === 'gemini-native' ? 'selected' : '') + '>gemini-native (/v1beta/models/...:generateContent)</option>' +
                     '<option value="kiro" ' + (p.api === 'kiro' ? 'selected' : '') + '>kiro (CodeWhisperer subscription)</option>' +
                   '</select>' +
                 '</div>' +
@@ -5951,6 +5952,7 @@ function renderModelRow(p, m, mi) {
           '<div class="field"><label>' + esc(t('model.thinking_mode')) + '</label>' +
             '<select class="m-think-mode">' +
               '<option value="anthropic-adaptive" ' + (mode === 'anthropic-adaptive' ? 'selected' : '') + '>anthropic-adaptive</option>' +
+              '<option value="gemini-level" ' + (mode === 'gemini-level' ? 'selected' : '') + '>gemini-level</option>' +
               '<option value="enabled" ' + (mode === 'enabled' ? 'selected' : '') + '>' + esc(t('model.thinking_enabled')) + '</option>' +
               '<option value="off" ' + (mode === 'off' ? 'selected' : '') + '>off</option>' +
             '</select>' +
@@ -6262,7 +6264,7 @@ function bindProviderEvents() {
       if (!id) { toast(t('model.enter_id_first'), 'err'); return; }
       p.models = p.models || [];
       if (p.models.some((m) => m.id === id)) { toast(t('model.already_exists', { id }), 'err'); return; }
-      const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'kiro';
+      const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro';
       p.models.push({
         id, alias: uniqueAlias(id), name: id, enabled: true,
         inputs: ['text'], reasoning: isReasoning,
@@ -6286,7 +6288,7 @@ function bindProviderEvents() {
         p.models = p.models || [];
         if (p.models.some((m) => m.id === dm.id)) return false;
         const isGeminiModel = (p.baseUrl || '').toLowerCase().includes('generativelanguage.googleapis.com') && String(dm.id || '').toLowerCase().includes('gemini');
-        const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'kiro' || isGeminiModel;
+        const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || isGeminiModel;
         const modelReasoning = dm.reasoning !== undefined ? dm.reasoning !== false : isReasoning;
         const efforts = (dm.reasoningEfforts && dm.reasoningEfforts.length) ? dm.reasoningEfforts : ['low', 'medium', 'high'];
         p.models.push({
@@ -7383,7 +7385,7 @@ function addProviderPreset(kind) {
   let id = p.id;
   let suffix = 2;
   while (usedIds.has(id.toLowerCase())) id = p.id + '-' + suffix++;
-  const fallbackReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'kiro' || !!p.reasoning;
+  const fallbackReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || !!p.reasoning;
   const defaults = p.defaultModels || (p.model ? [{ id: p.model, name: p.model, inputs: ['text'], reasoning: fallbackReasoning, contextWindow: p.contextWindow || 200000, maxTokens: p.maxTokens || 32768, defaultMaxOut: 16384, supportsTools: true }] : []);
   const aliases = new Set();
   const models = defaults.map((m) => ({
