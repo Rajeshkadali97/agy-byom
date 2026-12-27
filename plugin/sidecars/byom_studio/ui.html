@@ -2240,6 +2240,7 @@ const I18N = {
     "model.badge_reasoning": "reasoning",
     "model.badge_vision": "vision",
     "model.budget_tokens": "Budget tokens (if enabled)",
+    "model.cap_audio": "Audio",
     "model.cap_executor": "Executor",
     "model.cap_hidden": "Hidden (routing-only)",
     "model.cap_hidden_title": "Keep enabled for routing/fallback without exposing in Antigravity picker or model discovery",
@@ -2866,6 +2867,7 @@ const I18N = {
     "model.badge_reasoning": "reasoning",
     "model.badge_vision": "vision",
     "model.budget_tokens": "Budget tokens (nếu bật)",
+    "model.cap_audio": "Âm thanh",
     "model.cap_executor": "Executor",
     "model.cap_hidden": "Ẩn (chỉ routing)",
     "model.cap_hidden_title": "Giữ bật cho routing/fallback nhưng không hiện trong danh sách chọn model hoặc discovery của Antigravity",
@@ -3492,6 +3494,7 @@ const I18N = {
     "model.badge_reasoning": "推理",
     "model.badge_vision": "视觉",
     "model.budget_tokens": "预算 token 数（启用时）",
+    "model.cap_audio": "音频",
     "model.cap_executor": "Executor",
     "model.cap_hidden": "隐藏（仅路由）",
     "model.cap_hidden_title": "保持启用以用于路由/回退，但不在 Antigravity 选择器或模型发现中显示",
@@ -5973,6 +5976,7 @@ function renderModelRow(p, m, mi) {
         '<div class="pills">' +
           '<label class="pill-chk"><input type="checkbox" class="m-in-text" ' + ((m.inputs || ['text']).includes('text') ? 'checked' : '') + ' /> ' + esc(t('model.cap_text')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-in-img" ' + ((m.inputs || []).includes('image') ? 'checked' : '') + ' /> ' + esc(t('model.cap_image')) + '</label>' +
+          '<label class="pill-chk"><input type="checkbox" class="m-in-aud" ' + ((m.inputs || []).includes('audio') ? 'checked' : '') + ' /> ' + esc(t('model.cap_audio')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-in-vid" ' + ((m.inputs || []).includes('video') ? 'checked' : '') + ' /> ' + esc(t('model.cap_video')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-tools" ' + (m.supportsTools !== false ? 'checked' : '') + ' /> ' + esc(t('model.cap_tools')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-preserve-reasoning" ' + (m.preserveReasoning ? 'checked' : '') + ' /> ' + esc(t('model.cap_preserve_reasoning')) + '</label>' +
@@ -6106,6 +6110,7 @@ function bindProviderEvents() {
       const ins = [];
       if (box.querySelector('.m-in-text').checked) ins.push('text');
       if (box.querySelector('.m-in-img').checked) ins.push('image');
+      if (box.querySelector('.m-in-aud')?.checked) ins.push('audio');
       if (box.querySelector('.m-in-vid').checked) ins.push('video');
       m.inputs = ins.length ? ins : ['text'];
       m.supportsTools = box.querySelector('.m-tools').checked;

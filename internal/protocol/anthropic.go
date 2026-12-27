@@ -143,6 +143,7 @@ type UsageSnapshot struct {
 type RequestSignals struct {
 	HasImage          bool
 	HasVideo          bool
+	HasAudio          bool
 	HasTools          bool
 	IsCompaction      bool
 	SubagentMode      string
@@ -221,6 +222,8 @@ func ExtractRequestSignals(req *GeminiRequest) RequestSignals {
 				sig.HasImage = true
 			} else if isMimePrefix(mime, "video/") {
 				sig.HasVideo = true
+			} else if isMimePrefix(mime, "audio/") {
+				sig.HasAudio = true
 			}
 		}
 		if p.InlineData != nil {

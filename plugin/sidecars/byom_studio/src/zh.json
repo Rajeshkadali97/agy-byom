@@ -196,6 +196,7 @@
   "model.badge_reasoning": "推理",
   "model.badge_vision": "视觉",
   "model.budget_tokens": "预算 token 数（启用时）",
+  "model.cap_audio": "音频",
   "model.cap_executor": "Executor",
   "model.cap_hidden": "隐藏（仅路由）",
   "model.cap_hidden_title": "保持启用以用于路由/回退，但不在 Antigravity 选择器或模型发现中显示",

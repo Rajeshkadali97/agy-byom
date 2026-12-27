@@ -641,3 +641,17 @@ func TestCompactionRoutingAndEffortPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestAudioMultimodalAutoRoute(t *testing.T) {
+	cfg := testConfig()
+	cfg.Providers[1].Models[0].Inputs = []string{"text", "image", "audio", "video"}
+	cfg.Routing.MultimodalAutoRoute = true
+	cfg.Routing.MultimodalModel = "qwen/qwen4-max"
+	plan, err := Resolve(cfg, "minimax-m3.1-flash", protocol.RequestSignals{HasAudio: true}, NewGuard(cfg.Guardrails))
+	if err != nil {
+		t.Fatalf("resolve audio: %v", err)
+	}
+	if plan.Primary.Ref != "qwen/qwen4-max" || plan.Primary.Reason != "multimodal-reroute" {
+		t.Fatalf("expected audio multimodal reroute to qwen, got %s (%s)", plan.Primary.Ref, plan.Primary.Reason)
+	}
+}

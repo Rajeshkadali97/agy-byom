@@ -1252,3 +1252,20 @@ func TestCloudCodeCheckpointerOnlyInBYOMCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogAdvertisesAudioMimeTypesWhenAudioSupported(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Routing.MultimodalAutoRoute = false
+	p := config.ProviderConfig{ID: "chatgpt-sub", Enabled: true}
+	m := config.ModelConfig{ID: "gpt-6.3-astra", Inputs: []string{"text", "audio"}}
+	entry := buildCatalogModelEntry("byom/gpt-6.3-astra", "gemini-api://gpt-6.3-astra", p, m, cfg, "GPT-6.3-Astra", 2, nil)
+	mimes := entry["supportedMimeTypes"].(map[string]bool)
+	for _, want := range []string{"audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm"} {
+		if !mimes[want] {
+			t.Fatalf("missing advertised MIME %s in %#v", want, mimes)
+		}
+	}
+	if mimes["video/mp4"] {
+		t.Fatalf("audio-only model should not advertise video/mp4: %#v", mimes)
+	}
+}
