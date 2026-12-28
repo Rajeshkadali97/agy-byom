@@ -105,6 +105,15 @@ func (s *Server) handleGeminiProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
+	// Passthrough forwards fields the bridge does not model; see
+	// CaptureNativeFields. It also decodes snake_case, which routing must see.
+	if slices.ContainsFunc(cfg.Providers, func(p config.ProviderConfig) bool { return p.Enabled && p.API == "gemini-native" }) {
+		if err := protocol.CaptureNativeFields(rawBody, &gReq); err != nil {
+			writeGeminiError(w, http.StatusBadRequest, "invalid Gemini JSON request: "+err.Error())
+			return
+		}
+	}
+
 	sig := protocol.ExtractRequestSignals(&gReq)
 	subagentMode := router.NormalizeSubagentMode(sig.SubagentMode)
 	plan, err := router.ResolveWithIndex(cfg, index, requestedModel, sig, s.guard)
@@ -136,13 +145,6 @@ func (s *Server) handleGeminiProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targets := append([]router.ResolvedTarget{plan.Primary}, plan.Fallbacks...)
-	// Passthrough forwards fields the bridge does not model; see CaptureNativeFields.
-	if slices.ContainsFunc(targets, func(t router.ResolvedTarget) bool { return t.Provider.API == "gemini-native" }) {
-		if err := protocol.CaptureNativeFields(rawBody, &gReq); err != nil {
-			writeGeminiError(w, http.StatusBadRequest, "invalid Gemini JSON request: "+err.Error())
-			return
-		}
-	}
 	reqID := newRequestID()
 	start := time.Now()
 

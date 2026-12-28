@@ -6331,7 +6331,7 @@ function bindProviderEvents() {
       if (!id) { toast(t('model.enter_id_first'), 'err'); return; }
       p.models = p.models || [];
       if (p.models.some((m) => m.id === id)) { toast(t('model.already_exists', { id }), 'err'); return; }
-      const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro';
+      const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'kiro' || (p.api === 'gemini-native' && geminiModelThinks(id));
       const defaultThinkingMode = geminiThinkingMode(p.api, id);
       p.models.push({
         id, alias: uniqueAlias(id), name: id, enabled: true,
@@ -6356,7 +6356,7 @@ function bindProviderEvents() {
         p.models = p.models || [];
         if (p.models.some((m) => m.id === dm.id)) return false;
         const isGeminiModel = (p.baseUrl || '').toLowerCase().includes('generativelanguage.googleapis.com') && String(dm.id || '').toLowerCase().includes('gemini');
-        const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || isGeminiModel;
+        const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'kiro' || (p.api === 'gemini-native' ? geminiModelThinks(dm.id) : isGeminiModel);
         const modelReasoning = dm.reasoning !== undefined ? dm.reasoning !== false : isReasoning;
         const defaultThinkingMode = geminiThinkingMode(p.api, dm.id);
         const efforts = (dm.reasoningEfforts && dm.reasoningEfforts.length) ? dm.reasoningEfforts : ['low', 'medium', 'high'];
@@ -7601,6 +7601,13 @@ async function fetchModelsForProvider(pi, btn) {
     btn.disabled = false;
     btn.textContent = btn.id === 'btn-kiro-models' ? t('account.fetch_models') : t('provider.fetch');
   }
+}
+
+// For models added without a listing; mirrors config.GeminiModelThinks.
+function geminiModelThinks(id) {
+  const name = String(id || '').toLowerCase().split('/').pop();
+  return !/-tts|transcribe|embedding/.test(name) &&
+    !/^(gemini-1\.|gemini-2\.0|gemini-2\.5-flash-image|gemma-[123]|lyria-3|antigravity-)/.test(name);
 }
 
 // Gemini 2.5 takes thinkingBudget, newer Gemini models thinkingLevel.

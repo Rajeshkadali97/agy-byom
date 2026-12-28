@@ -434,7 +434,10 @@ func cmdAddProvider(args []string) error {
 				return fail(fmt.Errorf("--alias %q must not contain '/' (it would be read as provider/model)", alias))
 			}
 		}
-		reasoning := presetModel.Reasoning || api == "anthropic-messages" || api == "openai-responses" || api == "gemini-native"
+		reasoning := presetModel.Reasoning || api == "anthropic-messages" || api == "openai-responses"
+		if api == "gemini-native" {
+			reasoning = config.GeminiModelThinks(mid)
+		}
 		switch reasoningMode {
 		case "on":
 			reasoning = true

@@ -12,7 +12,7 @@ All notable changes to **agy-byom** are documented here. Format follows
   - Gemini 2.5 models get `thinkingBudget`, newer models a `thinkingLevel` they support; thinking tokens count as output tokens.
   - Inline audio covers the documented Gemini types, including M4A, AAC and FLAC.
   - `snake_case` requests are accepted, and fields the Gemini API rejects (`requestType`, `userAgent`, more than 5 stop sequences) are dropped.
-  - Model discovery lists only `generateContent` models and takes reasoning support from the listing.
+  - Model discovery lists only `generateContent` models and takes reasoning support from the listing. Models added by hand get it from their ID.
   - **Downgrading:** 1.5.13 and older reject the whole configuration while a `gemini-native` provider exists. Change or remove it first ([FAQ](docs/FAQ.md#going-back-to-an-older-version-after-adding-a-gemini-native-provider)).
 - **Fallback pools** (`routing.fallbackPools`) that fail over only among their own models ([#87](https://github.com/minhdevtry/agy-byom/issues/87), [#88](https://github.com/minhdevtry/agy-byom/pull/88)). Thanks [@alcantaraw](https://github.com/alcantaraw).
 - **"Off" thinking level** in the model picker for models that declare it ([#107](https://github.com/minhdevtry/agy-byom/pull/107)). Thanks [@niyyistorm](https://github.com/niyyistorm).

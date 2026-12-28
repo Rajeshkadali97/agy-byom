@@ -77,6 +77,24 @@ func (p ProviderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// GeminiModelThinks guesses from its ID whether Google's model listing would
+// mark a model "thinking", for models added without a listing. Keep in step with
+// geminiModelThinks in the Studio.
+func GeminiModelThinks(id string) bool {
+	name := strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+	for _, part := range []string{"-tts", "transcribe", "embedding"} {
+		if strings.Contains(name, part) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"gemini-1.", "gemini-2.0", "gemini-2.5-flash-image", "gemma-1", "gemma-2", "gemma-3", "lyria-3", "antigravity-"} {
+		if strings.HasPrefix(name, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeAPIType maps common provider API dialect aliases to the canonical
 // values accepted by ValidateConfig ("anthropic-messages", "openai-compatible", "openai-responses", "gemini-native", or "kiro").
 func NormalizeAPIType(api string) string {

@@ -1234,8 +1234,9 @@ func parseDiscoveredModel(raw any, kind string, isGoogleAI bool) (discoveredMode
 			}
 		}
 	}
-	if nativeListing {
-		thinking := object["thinking"] == true
+	// A proxy may leave "thinking" out for every model, so only Google's
+	// omission means no.
+	if thinking, ok := object["thinking"].(bool); nativeListing && (ok || isGoogleAI) {
 		model.Reasoning = &thinking
 	}
 	if isGoogleAI && strings.Contains(strings.ToLower(model.ID), "gemini") {
