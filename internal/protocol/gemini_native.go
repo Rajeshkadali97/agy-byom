@@ -8,10 +8,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+
+	"agy-byom/internal/config"
 )
 
 var geminiSupportedThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh"}
+
+// Typed errors for native Gemini responses that carry nothing usable.
+var (
+	ErrGeminiEmptyStream       = errors.New("empty gemini SSE stream")
+	ErrGeminiMalformedStream   = errors.New("malformed gemini SSE stream")
+	ErrGeminiEmptyResponse     = errors.New("empty gemini upstream response")
+	ErrGeminiMalformedResponse = errors.New("decode gemini unary response")
+)
 
 // GeminiUpstreamError models an error payload emitted by a native Gemini endpoint
 // (either as a unary JSON error or inside an SSE stream).
@@ -61,6 +72,7 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 		if sys := req.EffectiveSystem(); sys != nil {
 			role = sys.Role
 		}
+		degradeUnsupportedMedia(sysParts, opts.Model)
 		out.SystemInstruction = &GeminiContent{Role: role, Parts: sysParts}
 	}
 
@@ -75,6 +87,7 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 				for j, p := range c.Parts {
 					copied.Parts[j] = cloneGeminiPart(p)
 				}
+				degradeUnsupportedMedia(copied.Parts, opts.Model)
 			}
 			out.Contents[i] = copied
 		}
@@ -149,6 +162,60 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 	out.GenerationConfig = gc
 
 	return out, nil
+}
+
+// degradeUnsupportedMedia replaces media the model does not accept with a text
+// note. It edits parts in place, so callers must pass cloned parts.
+func degradeUnsupportedMedia(parts []GeminiPart, model config.ModelConfig) {
+	for i := range parts {
+		p := &parts[i]
+		if note := unsupportedMediaNote(*p, model); note != "" {
+			p.Text, p.InlineData, p.FileData = note, nil, nil
+		}
+		fr := p.FunctionResponse
+		if fr == nil {
+			continue
+		}
+		// functionResponse.parts accepts media only, so notes go in the response.
+		var kept []GeminiPart
+		var notes []string
+		for _, nested := range fr.Parts {
+			if note := unsupportedMediaNote(nested, model); note != "" {
+				notes = append(notes, note)
+			} else {
+				kept = append(kept, nested)
+			}
+		}
+		if len(notes) > 0 {
+			if fr.Response == nil {
+				fr.Response = map[string]any{}
+			}
+			fr.Parts, fr.Response["omitted_media"] = kept, notes
+		}
+	}
+}
+
+func unsupportedMediaNote(p GeminiPart, model config.ModelConfig) string {
+	switch {
+	case p.InlineData != nil && !acceptsGeminiMedia(model, p.InlineData.MimeType):
+		return fmt.Sprintf("[Attached inline media (%s) — not supported by selected model or transport]", p.InlineData.MimeType)
+	case p.FileData != nil && !acceptsGeminiMedia(model, p.FileData.MimeType):
+		return fmt.Sprintf("[Attached file (%s) — not supported by selected model or transport]", p.FileData.MimeType)
+	}
+	return ""
+}
+
+// acceptsGeminiMedia gates images and video on their own input kind. Audio and
+// documents have no Studio input toggle, so any multimodal model receives them.
+func acceptsGeminiMedia(model config.ModelConfig, mime string) bool {
+	mime = strings.TrimSpace(mime)
+	switch {
+	case isMimePrefix(mime, "image/"):
+		return model.SupportsMedia("image")
+	case isMimePrefix(mime, "video/"):
+		return model.SupportsMedia("video")
+	}
+	return slices.ContainsFunc(model.Inputs, func(in string) bool { return in != "text" })
 }
 
 func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) *GeminiThinkingConfig {
@@ -297,14 +364,17 @@ func cloneAny(v any) any {
 func GeminiNativeUnaryToGemini(raw []byte, modelLabel string) (*GeminiResponse, UsageSnapshot, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, UsageSnapshot{}, errors.New("empty gemini upstream response")
+		return nil, UsageSnapshot{}, ErrGeminiEmptyResponse
 	}
 	if err := parseGeminiErrorJSON(trimmed); err != nil {
 		return nil, UsageSnapshot{}, err
 	}
 	var resp GeminiResponse
 	if err := json.Unmarshal(trimmed, &resp); err != nil {
-		return nil, UsageSnapshot{}, fmt.Errorf("decode gemini unary response: %w", err)
+		return nil, UsageSnapshot{}, fmt.Errorf("%w: %w", ErrGeminiMalformedResponse, err)
+	}
+	if !hasGeminiResponseContent(&resp) {
+		return nil, UsageSnapshot{}, ErrGeminiEmptyResponse
 	}
 	if modelLabel != "" {
 		resp.ModelVersion = modelLabel
@@ -339,6 +409,7 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 	var usage UsageSnapshot
 	sawValidEvent := false
 	var lastMalformed string
+	var truncated string // broken JSON with no valid event after it
 	var nonSSEBuf bytes.Buffer
 	const maxNonSSEBytes = 8192
 
@@ -372,9 +443,15 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 		var chunk GeminiResponse
 		if err := json.Unmarshal(raw, &chunk); err != nil || !hasGeminiResponseContent(&chunk) {
 			lastMalformed = payload
+			// Non-JSON keepalives and content-less objects are tolerated; a cut-off
+			// JSON document means part of the response was lost.
+			if (raw[0] == '{' || raw[0] == '[') && !json.Valid(raw) {
+				truncated = payload
+			}
 			continue
 		}
 		sawValidEvent = true
+		truncated = ""
 		if modelLabel != "" {
 			chunk.ModelVersion = modelLabel
 		}
@@ -393,9 +470,12 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 			}
 		}
 		if lastMalformed != "" {
-			return usage, fmt.Errorf("malformed gemini SSE stream: %s", truncate(lastMalformed, 200))
+			return usage, fmt.Errorf("%w: %s", ErrGeminiMalformedStream, truncate(lastMalformed, 200))
 		}
-		return usage, errors.New("empty gemini SSE stream")
+		return usage, ErrGeminiEmptyStream
+	}
+	if truncated != "" {
+		return usage, fmt.Errorf("%w: %s", ErrGeminiMalformedStream, truncate(truncated, 200))
 	}
 	return usage, nil
 }
@@ -404,7 +484,12 @@ func hasGeminiResponseContent(resp *GeminiResponse) bool {
 	if resp == nil {
 		return false
 	}
-	return len(resp.Candidates) > 0 || resp.UsageMetadata != nil || resp.ResponseID != "" || resp.ModelVersion != ""
+	for _, c := range resp.Candidates {
+		if c.FinishReason != "" || (c.Content != nil && (c.Content.Role != "" || len(c.Content.Parts) > 0)) {
+			return true
+		}
+	}
+	return resp.UsageMetadata != nil || len(resp.PromptFeedback) > 0
 }
 
 func extractGeminiNativeUsage(resp *GeminiResponse, usage *UsageSnapshot) {

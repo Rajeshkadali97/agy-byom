@@ -893,7 +893,7 @@ func (s *Server) executeGeminiNativeTarget(
 		}
 		gResp, usage, err := protocol.GeminiNativeUnaryToGemini(rawBody, target.Ref)
 		if err != nil {
-			return http.StatusBadGateway, ttft, usage, err
+			return geminiNativeErrorStatus(err), ttft, usage, err
 		}
 		w.Header().Set("X-BYOM-Provider", target.Provider.ID)
 		w.Header().Set("X-BYOM-Model", target.Model.ID)
@@ -902,9 +902,23 @@ func (s *Server) executeGeminiNativeTarget(
 		return http.StatusOK, ttft, usage, nil
 	}
 
-	return s.writeGeminiStreamResponse(w, reqStart, wantSSE, target, func(emit func(*protocol.GeminiResponse) error) (protocol.UsageSnapshot, error) {
+	status, ttft, usage, err := s.writeGeminiStreamResponse(w, reqStart, wantSSE, target, func(emit func(*protocol.GeminiResponse) error) (protocol.UsageSnapshot, error) {
 		return protocol.StreamGeminiNativeChunks(resp.Body, target.Ref, emit)
 	})
+	if err != nil && !errors.Is(err, errStreamCommitted) {
+		status = geminiNativeErrorStatus(err)
+	}
+	return status, ttft, usage, err
+}
+
+func geminiNativeErrorStatus(err error) int {
+	var upstream *protocol.GeminiUpstreamError
+	// An HTTP 200 body carrying a 400 is still a request-level rejection, so it
+	// must reach the ADR 0003 cap as one.
+	if errors.As(err, &upstream) && (upstream.Code == http.StatusBadRequest || upstream.Code == 0 && upstream.Status == "INVALID_ARGUMENT") {
+		return http.StatusBadRequest
+	}
+	return http.StatusBadGateway
 }
 
 func (s *Server) executeOpenAITarget(

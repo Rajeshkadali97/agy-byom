@@ -1351,10 +1351,11 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	isCodex := ti != nil && ti.AuthMode == auth.AuthModeCodex
 
-	probeReasoning := false
+	probeReasoning, probeBudgetThinking := false, false
 	for _, m := range prov.Models {
 		if strings.EqualFold(m.ID, modelID) && m.Reasoning && !strings.EqualFold(m.Thinking.Mode, "off") {
 			probeReasoning = true
+			probeBudgetThinking = strings.EqualFold(m.Thinking.Mode, "enabled")
 			break
 		}
 	}
@@ -1421,14 +1422,20 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 		if probeReasoning {
 			override = "low"
 		}
+		probeModel := config.ModelConfig{
+			ID:            modelID,
+			Reasoning:     probeReasoning,
+			MaxTokens:     512,
+			DefaultMaxOut: 32,
+			Thinking:      config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "low"},
+		}
+		if probeBudgetThinking {
+			// Budget models reject thinkingLevel; the output cap must exceed the budget.
+			probeModel.Thinking = config.ThinkingConfig{Mode: "enabled", BudgetTokens: 1024}
+			probeModel.MaxTokens, probeModel.DefaultMaxOut = 2048, 1056
+		}
 		nReq, nerr := protocol.GeminiToGeminiNative(gReq, protocol.TranslateOptions{
-			Model: config.ModelConfig{
-				ID:            modelID,
-				Reasoning:     probeReasoning,
-				MaxTokens:     512,
-				DefaultMaxOut: 32,
-				Thinking:      config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "low"},
-			},
+			Model:          probeModel,
 			EffortOverride: override,
 		})
 		if nerr != nil {
@@ -1500,7 +1507,7 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 				"modelId":    modelID,
 				"statusCode": statusCode,
 				"latencyMs":  latencyMs,
-				"error":      perr.Error(),
+				"error":      redactProviderSecrets(perr.Error(), provCopy),
 			})
 			return
 		}
@@ -1797,7 +1804,7 @@ func (s *Server) handleTestTools(w http.ResponseWriter, r *http.Request) {
 				return ""
 			}
 			if parseErr != nil {
-				return parseErr.Error()
+				return redactProviderSecrets(parseErr.Error(), provCopy)
 			}
 			return "upstream accepted request but did not emit a tool call"
 		}(),
