@@ -19,8 +19,8 @@ const box = { value: 'Paid/m1\npaid/org/m2\nfree/m1' }, gone = { value: 'paid/m1
 const card = (ta) => ({ querySelector: () => ta, remove: () => { removed++; } });
 const host = { querySelectorAll: () => [card(box), card(gone)] };
 const ctx = { console, setInterval: () => {}, document: { querySelector: (s) => s === '#rt-fallback-pools-list' ? host : null } };
-vm.runInNewContext(source + '\nglobalThis.test = { state, trackRename, renameProviderInPools, renameModelInPools, removeFromPools };', ctx);
-const { state, trackRename, renameProviderInPools, renameModelInPools, removeFromPools } = ctx.test;
+vm.runInNewContext(source + '\nglobalThis.test = { state, holdPoolId, trackRename, renameProviderInPools, renameModelInPools, removeFromPools };', ctx);
+const { state, holdPoolId, trackRename, renameProviderInPools, renameModelInPools, removeFromPools } = ctx.test;
 const pools = () => JSON.parse(JSON.stringify(state.config.routing.fallbackPools));
 const p = (id, ...ids) => ({ id, enabled: true, models: ids.map((m) => ({ id: m, enabled: true })) });
 const off = (entry) => ({ ...entry, enabled: false });
@@ -76,8 +76,8 @@ check('case-twin provider keeps its model', [p('Paid', 'm1'), p('paid', 'm9')], 
 // and fires change on an input bound by the latest render.
 const bind = (entry, siblings, follow) => {
   const input = { addEventListener: (_, fn) => { input.change = fn; } };
-  trackRename(input, entry, siblings, follow);
-  return (id) => { entry.id = id; input.value = id; input.change(); };
+  trackRename(input, () => entry, siblings, (_, id) => follow(id));
+  return (id) => { holdPoolId(entry); entry.id = id; input.value = id; input.change(); };
 };
 const bindProvider = (e) => bind(e, () => state.config.providers, (id) => renameProviderInPools(e, id));
 const bindModel = (e, m) => bind(m, () => e.models, (id) => renameModelInPools(e, m, id));
@@ -121,5 +121,76 @@ check('rename and remove models while IDs collide', [p('p', 'm1', 'm2'), p('q', 
 	cmd := exec.Command(node, "-e", script, "../../plugin/sidecars/byom_studio/ui.html")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("Studio pool refs: %v\n%s", err, out)
+	}
+}
+
+// The 3.5s poll replaces state.config without redrawing unchanged provider
+// cards, so handlers bound before a reload must act on the reloaded entries.
+func TestStudioPoolRefsFollowHandlersAfterReload(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required to exercise the Studio script")
+	}
+	const script = `
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const source = html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\binit\(\);\s*$/, '');
+
+// Just enough DOM for bindProviderEvents: one element per selector.
+const element = (lists = {}) => {
+  const found = {}, on = {};
+  return {
+    value: '', checked: false, dataset: {}, matches: () => false,
+    querySelector(s) { return found[s] ??= element(); },
+    querySelectorAll: (s) => lists[s] || [],
+    addEventListener(type, fn) { (on[type] ??= []).push(fn); },
+    fire(type) { for (const fn of on[type] || []) fn({ target: this }); },
+  };
+};
+const boxLists = {}, cardLists = {};
+const card = element(cardLists), item = element(), box = element(boxLists);
+const found = { '.model-adv': box, '.m-id': box.querySelector('.m-id') };
+item.querySelector = ((fallback) => (s) => found[s] ??= fallback(s))(item.querySelector);
+card.dataset.pi = '0'; item.dataset.mi = '0'; box.dataset.mi = '0';
+const modelInput = box.querySelector('.m-id');
+const providerInput = card.querySelector('.prov-body').querySelector('.p-id');
+card.querySelector = ((fallback) => (s) => s === '.p-id' ? providerInput : fallback(s))(card.querySelector);
+cardLists['.model-item'] = [item];
+cardLists['.prov-body input, .prov-body select'] = [providerInput];
+boxLists['input, select, textarea'] = [modelInput];
+
+const ctx = { console, setInterval: () => {}, window: { confirm: () => true },
+  document: { querySelector: () => null, getElementById: () => null, querySelectorAll: (s) => s === '.prov-card' ? [card] : [] } };
+vm.runInNewContext(source + '\nrenderRoutingForm = () => {}; rerenderRoutingFormPreservingDrafts = () => {};\nglobalThis.test = { state, bindProviderEvents };', ctx);
+const { state, bindProviderEvents } = ctx.test;
+
+const server = { providers: [{ id: 'zz-b', enabled: true, models: [{ id: 'm1', enabled: true }, { id: 'm2', enabled: true }] }],
+  routing: { fallbackPools: { two: { models: ['zz-b/m1', 'zz-b/m2'] } } } };
+const reload = () => { state.config = JSON.parse(JSON.stringify(state.config || server)); };
+const refs = () => JSON.parse(JSON.stringify(state.config.routing.fallbackPools.two.models));
+const type = (input, value) => {
+  for (let i = 1; i <= value.length; i++) { input.value = value.slice(0, i); input.fire('input'); }
+  input.fire('change');
+};
+const fill = () => {
+  const p = state.config.providers[0];
+  providerInput.value = p.id;
+  modelInput.value = p.models[0].id;
+};
+
+reload(); fill(); bindProviderEvents(); reload();
+type(modelInput, 'm9');
+assert.deepStrictEqual(refs(), ['zz-b/m9', 'zz-b/m2'], 'model rename');
+reload();
+type(providerInput, 'zz-c');
+assert.deepStrictEqual(refs(), ['zz-c/m9', 'zz-c/m2'], 'provider rename');
+reload();
+item.querySelector('.m-del').onclick().then(() => {
+  assert.deepStrictEqual(refs(), ['zz-c/m2'], 'model delete');
+}).catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(node, "-e", script, "../../plugin/sidecars/byom_studio/ui.html")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Studio pool refs after reload: %v\n%s", err, out)
 	}
 }
