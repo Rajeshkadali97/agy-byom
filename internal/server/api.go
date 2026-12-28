@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1142,6 +1143,13 @@ func parseDiscoveredModel(raw any, kind string, isGoogleAI bool) (discoveredMode
 	if name == "" {
 		name = id
 	}
+	// Google's native listing says which methods a model serves (none for
+	// Interactions-API-only models) and omits "thinking" when it has none.
+	methods, hasMethods := object["supportedGenerationMethods"].([]any)
+	nativeListing := kind == "gemini" && (hasMethods || isGoogleAI)
+	if nativeListing && !slices.Contains(methods, any("generateContent")) {
+		return discoveredModel{}, false
+	}
 	model := discoveredModel{
 		ID: id, Name: name,
 		ContextWindow: discoveryInt(object, "contextWindow", "context_window", "context_length", "max_context_length", "inputTokenLimit"),
@@ -1225,6 +1233,10 @@ func parseDiscoveredModel(raw any, kind string, isGoogleAI bool) (discoveredMode
 				CacheCreatePerM: cacheCreate,
 			}
 		}
+	}
+	if nativeListing {
+		thinking := object["thinking"] == true
+		model.Reasoning = &thinking
 	}
 	if isGoogleAI && strings.Contains(strings.ToLower(model.ID), "gemini") {
 		if model.Reasoning == nil {
@@ -1363,11 +1375,14 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	isCodex := ti != nil && ti.AuthMode == auth.AuthModeCodex
 
-	probeReasoning, probeBudgetThinking := false, false
+	// probeByModelID: the configured mode says nothing about Gemini, so the
+	// native dialect picks budget or level from the model ID, as the proxy does.
+	probeReasoning, probeBudgetThinking, probeByModelID := false, false, false
 	for _, m := range prov.Models {
 		if strings.EqualFold(m.ID, modelID) && m.Reasoning && !strings.EqualFold(m.Thinking.Mode, "off") {
 			probeReasoning = true
 			probeBudgetThinking = strings.EqualFold(m.Thinking.Mode, "enabled")
+			probeByModelID = m.Thinking.Mode == "" || strings.EqualFold(m.Thinking.Mode, "anthropic-adaptive")
 			break
 		}
 	}
@@ -1441,7 +1456,7 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 			DefaultMaxOut: 32,
 			Thinking:      config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "low"},
 		}
-		if probeBudgetThinking {
+		if probeBudgetThinking || probeByModelID && strings.Contains(strings.ToLower(modelID), "gemini-2.5") {
 			// Budget models reject thinkingLevel; the output cap must exceed the budget.
 			probeModel.Thinking = config.ThinkingConfig{Mode: "enabled", BudgetTokens: 1024}
 			probeModel.MaxTokens, probeModel.DefaultMaxOut = 2048, 1056

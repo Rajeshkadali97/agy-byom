@@ -77,7 +77,7 @@ func geminiAudioMIME(mime string) string {
 		return "audio/mpeg"
 	case "audio/x-ogg":
 		return "audio/ogg"
-	case "audio/l16", "audio/alaw", "audio/mulaw":
+	case "audio/pcm", "audio/l16", "audio/alaw", "audio/mulaw":
 		return mime // raw samples need their rate parameter
 	}
 	return base

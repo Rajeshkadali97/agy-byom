@@ -21,6 +21,7 @@ var geminiModelLevels = []struct {
 	prefix string
 	levels []string
 }{
+	{"gemma-4", []string{"minimal", "high"}},
 	{"gemini-helium", []string{"minimal", "low", "medium", "high", "xhigh"}},
 	{"gemini-4-neon", []string{"low", "medium", "high", "xhigh"}},
 	{"gemini-4-hydrogen", []string{"low", "medium", "high", "xhigh"}},
@@ -76,9 +77,10 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 		CachedContent: req.CachedContent,
 		Extra:         maps.Clone(req.Extra),
 	}
-	// "model" names the BYOM entry and "labels" is rejected by the Gemini API.
-	delete(out.Extra, "model")
-	delete(out.Extra, "labels")
+	// "model" names the BYOM entry; the Gemini API rejects the others.
+	for _, key := range []string{"model", "labels", "requestType", "userAgent"} {
+		delete(out.Extra, key)
+	}
 
 	// Normalize system_instruction -> systemInstruction and append model SystemPrompt.
 	var sysParts []GeminiPart
@@ -177,7 +179,7 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 	}
 	gc.MaxOutputTokens = resolveMaxOutputTokens(req, opts)
 	if merged := mergeStopSequences(incomingStops, opts.Model.StopSequences); len(merged) > 0 {
-		gc.StopSequences = merged
+		gc.StopSequences = merged[:min(len(merged), 5)] // Google's limit
 	}
 	gc.ThinkingConfig = buildGeminiNativeThinkingConfig(req, opts)
 	out.GenerationConfig = gc
@@ -286,7 +288,7 @@ func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) 
 		}
 		return &GeminiThinkingConfig{
 			IncludeThoughts: true,
-			ThinkingLevel:   clampEffort(effort, geminiThinkingLevels(opts.Model)),
+			ThinkingLevel:   geminiThinkingLevel(effort, opts.Model),
 		}
 	case "enabled":
 		budget := incomingBudget
@@ -332,7 +334,7 @@ func disabledGeminiThinking(mode string, model config.ModelConfig, clientAsked b
 	name := geminiModelName(model.ID)
 	switch mode {
 	case "gemini-level":
-		return &GeminiThinkingConfig{ThinkingLevel: clampEffort("minimal", geminiThinkingLevels(model))}
+		return &GeminiThinkingConfig{ThinkingLevel: geminiThinkingLevel("minimal", model)}
 	case "enabled":
 		if strings.HasPrefix(name, "gemini-2.5-pro") {
 			return &GeminiThinkingConfig{ThinkingBudget: 128} // cannot be disabled
@@ -345,28 +347,30 @@ func disabledGeminiThinking(mode string, model config.ModelConfig, clientAsked b
 	return nil
 }
 
-// geminiThinkingLevels is the user's declared ladder, else the documented one
-// for the model, else the levels every level model accepts.
-func geminiThinkingLevels(model config.ModelConfig) []string {
-	var out []string
+// geminiThinkingLevel clamps effort to the user's declared ladder, then to the
+// levels documented for the model: add-provider writes low/medium/high for
+// every model, which some of them reject.
+func geminiThinkingLevel(effort string, model config.ModelConfig) string {
+	var declared, documented []string
 	for _, e := range model.Thinking.Efforts {
 		switch norm := strings.ToLower(strings.TrimSpace(e)); norm {
 		case "minimal", "low", "medium", "high", "xhigh":
-			if !slices.Contains(out, norm) {
-				out = append(out, norm)
+			if !slices.Contains(declared, norm) {
+				declared = append(declared, norm)
 			}
 		}
-	}
-	if len(out) > 0 {
-		return out
 	}
 	name := geminiModelName(model.ID)
 	for _, known := range geminiModelLevels {
 		if strings.HasPrefix(name, known.prefix) {
-			return known.levels
+			documented = known.levels
+			break
 		}
 	}
-	return []string{"low", "medium", "high"}
+	if len(declared) == 0 && len(documented) == 0 {
+		declared = []string{"low", "medium", "high"}
+	}
+	return clampEffort(clampEffort(effort, declared), documented)
 }
 
 // repairParts fixes what stripping foreign signatures leaves behind: an emptied
@@ -543,7 +547,7 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 			return usage, err
 		}
 		var chunk GeminiResponse
-		if err := json.Unmarshal(raw, &chunk); err != nil || !hasGeminiResponseContent(&chunk) || CaptureNativeFields(raw, &chunk) != nil {
+		if err := json.Unmarshal(raw, &chunk); err != nil || CaptureNativeFields(raw, &chunk) != nil || !hasGeminiResponseContent(&chunk) {
 			lastMalformed = payload
 			// Non-JSON keepalives and content-less objects are tolerated; a cut-off
 			// JSON document means part of the response was lost.
@@ -593,7 +597,7 @@ func hasGeminiResponseContent(resp *GeminiResponse) bool {
 		return false
 	}
 	for _, c := range resp.Candidates {
-		if c.FinishReason != "" || (c.Content != nil && (c.Content.Role != "" || len(c.Content.Parts) > 0)) {
+		if c.FinishReason != "" || len(c.Extra) > 0 || (c.Content != nil && (c.Content.Role != "" || len(c.Content.Parts) > 0)) {
 			return true
 		}
 	}

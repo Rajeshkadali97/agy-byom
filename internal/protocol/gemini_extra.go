@@ -47,7 +47,8 @@ func captureStruct(raw []byte, v reflect.Value) error {
 		return err
 	}
 	// snake_case and case variants count as known: forwarding them next to the
-	// camelCase field would send it twice.
+	// camelCase field would send it twice. encoding/json does not decode
+	// snake_case, so a variant sent alone is decoded here.
 	fold := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "_", "")) }
 	exact, folded := map[string]int{}, map[string]int{}
 	for i := range v.NumField() {
@@ -63,7 +64,18 @@ func captureStruct(raw []byte, v reflect.Value) error {
 		}
 		if !ok {
 			extra[key] = value
-		} else if err := capture(value, v.Field(i)); err != nil {
+			continue
+		}
+		name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+		if _, both := obj[name]; key != name {
+			if both {
+				continue
+			}
+			if err := json.Unmarshal(value, v.Field(i).Addr().Interface()); err != nil {
+				return err
+			}
+		}
+		if err := capture(value, v.Field(i)); err != nil {
 			return err
 		}
 	}
@@ -76,6 +88,9 @@ func captureStruct(raw []byte, v reflect.Value) error {
 		typed.EmptyText = sent && typed.Text == ""
 	case *GeminiThinkingConfig:
 		_, sent := obj["thinkingBudget"]
+		if !sent {
+			_, sent = obj["thinking_budget"]
+		}
 		typed.ZeroBudget = sent && typed.ThinkingBudget == 0
 	}
 	return nil
