@@ -2,6 +2,7 @@ package router
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"agy-byom/internal/config"
@@ -208,11 +209,20 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	// 5. Multimodal auto-routing: if request has image/video and primary lacks it,
 	// transparently reroute to a capable target, preferring configured fallbacks.
 	needsImage := sig.HasImage && !primary.Model.SupportsMedia("image")
-	needsAudio := sig.HasAudio && !primary.Model.SupportsMedia("audio")
 	needsVideo := sig.HasVideo && !primary.Model.SupportsMedia("video")
-	if cfg.Routing.MultimodalAutoRoute && (needsImage || needsAudio || needsVideo || !takesAudioMP4(sig, primary.Model)) {
+	// Unsupported audio degrades to a text note, so it is a preference: look for
+	// a target that also hears, but never give up an image or video reroute.
+	needsAudio := sig.HasAudio && !primary.Model.SupportsMedia("audio")
+	required := needsImage || needsVideo || !takesAudioMP4(sig, primary.Provider, primary.Model)
+	if cfg.Routing.MultimodalAutoRoute && (required || needsAudio) {
 		allowFallbackSearch := strings.HasPrefix(primary.Reason, "subagent:") && cfg.Routing.FallbackEnabled
-		if mm, ok := findMultimodalTarget(cfg, catalog, sig, guard, allowFallbackSearch); ok {
+		mm, ok := findMultimodalTarget(cfg, catalog, sig, guard, allowFallbackSearch)
+		if !ok && required && sig.HasAudio {
+			deaf := sig
+			deaf.HasAudio = false
+			mm, ok = findMultimodalTarget(cfg, catalog, deaf, guard, allowFallbackSearch)
+		}
+		if ok {
 			mm.EffortOverride = primary.EffortOverride
 			primary = &mm
 		}
@@ -229,13 +239,10 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 				if sig.HasVideo && !target.Model.SupportsMedia("video") {
 					return
 				}
-				if sig.HasAudio && !target.Model.SupportsMedia("audio") {
-					return
-				}
 				if sig.HasImage && !target.Model.SupportsMedia("image") {
 					return
 				}
-				if !takesAudioMP4(sig, target.Model) {
+				if !takesAudioMP4(sig, target.Provider, target.Model) {
 					return
 				}
 				seen[target.Ref] = true
@@ -254,6 +261,9 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 			}
 			poolIsolated = pool.IsIsolated()
 		}
+		// Pool members keep precedence over spillover, so each group is ordered
+		// on its own.
+		pooled := len(fallbacks)
 
 		if !poolIsolated {
 			for _, ref := range cfg.Routing.FallbackOrder {
@@ -275,13 +285,10 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 					if sig.HasVideo && !m.SupportsMedia("video") {
 						continue
 					}
-					if sig.HasAudio && !m.SupportsMedia("audio") {
-						continue
-					}
 					if sig.HasImage && !m.SupportsMedia("image") {
 						continue
 					}
-					if !takesAudioMP4(sig, m) {
+					if !takesAudioMP4(sig, p, m) {
 						continue
 					}
 					seen[ref] = true
@@ -293,6 +300,10 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 					})
 				}
 			}
+		}
+		if sig.HasAudio {
+			preferAudio(fallbacks[:pooled])
+			preferAudio(fallbacks[pooled:])
 		}
 	}
 
@@ -347,10 +358,24 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	}, nil
 }
 
+// preferAudio moves targets that accept audio to the front, keeping the
+// configured order otherwise.
+func preferAudio(targets []ResolvedTarget) {
+	rank := func(t ResolvedTarget) int {
+		if t.Model.SupportsMedia("audio") {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(targets, func(a, b ResolvedTarget) int { return rank(a) - rank(b) })
+}
+
 // takesAudioMP4 reports whether m can receive the request's sound-bearing MP4
-// clips, if it has any.
-func takesAudioMP4(sig protocol.RequestSignals, m config.ModelConfig) bool {
-	return !sig.HasAudioMP4 || m.SupportsMedia("audio") || m.SupportsMedia("video")
+// clips, if it has any: as video, or as audio on a dialect that forwards
+// audio/mp4.
+func takesAudioMP4(sig protocol.RequestSignals, p config.ProviderConfig, m config.ModelConfig) bool {
+	return !sig.HasAudioMP4 || m.SupportsMedia("video") ||
+		m.SupportsMedia("audio") && slices.Contains(protocol.AudioInputMIMETypes(p.API, p.AuthType), "audio/mp4")
 }
 
 func findMultimodalTarget(cfg config.Config, catalog map[string]ResolvedTarget, sig protocol.RequestSignals, guard *Guard, allowFallbackSearch bool) (ResolvedTarget, bool) {
@@ -358,7 +383,7 @@ func findMultimodalTarget(cfg config.Config, catalog map[string]ResolvedTarget, 
 		return (!sig.HasImage || target.Model.SupportsMedia("image")) &&
 			(!sig.HasAudio || target.Model.SupportsMedia("audio")) &&
 			(!sig.HasVideo || target.Model.SupportsMedia("video")) &&
-			takesAudioMP4(sig, target.Model)
+			takesAudioMP4(sig, target.Provider, target.Model)
 	}
 
 	// Preserve the configured multimodal target for every request. Broader

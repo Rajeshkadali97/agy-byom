@@ -1,13 +1,15 @@
 package router
 
 import (
+	"slices"
 	"testing"
 
 	"agy-byom/internal/config"
 	"agy-byom/internal/protocol"
 )
 
-// Pool members and global fallbacks must both honor audio signals.
+// Pool members and global fallbacks both try hearing targets first; a sound
+// MP4 additionally needs a target that can take it.
 func TestFallbackPoolKeepsAudioFilter(t *testing.T) {
 	model := func(id string, in ...string) config.ModelConfig {
 		return config.ModelConfig{ID: id, Enabled: true, Inputs: in}
@@ -18,7 +20,7 @@ func TestFallbackPoolKeepsAudioFilter(t *testing.T) {
 	} {
 		for _, pooled := range []bool{true, false} {
 			cfg := config.Config{
-				Providers: []config.ProviderConfig{{ID: "p", Enabled: true, Models: []config.ModelConfig{
+				Providers: []config.ProviderConfig{{ID: "p", Enabled: true, API: "openai-responses", AuthType: "chatgpt-oauth", Models: []config.ModelConfig{
 					model("main", "text", "audio"), model("mute", "text"), model("hears", "text", "audio"),
 				}}},
 				Routing: config.RoutingConfig{FallbackEnabled: true},
@@ -30,8 +32,12 @@ func TestFallbackPoolKeepsAudioFilter(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(res.Fallbacks) != 1 || res.Fallbacks[0].Ref != "p/hears" {
-				t.Errorf("%s pooled=%v: fallbacks = %+v, want only p/hears", name, pooled, res.Fallbacks)
+			want := []string{"p/main", "p/hears", "p/mute"}
+			if name == "mp4" {
+				want = []string{"p/main", "p/hears"}
+			}
+			if got := refs(res); !slices.Equal(got, want) {
+				t.Errorf("%s pooled=%v: plan = %v, want %v", name, pooled, got, want)
 			}
 		}
 	}

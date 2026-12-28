@@ -58,7 +58,7 @@ func (s *Server) handleGeminiProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if int64(len(rawBody)) > geminiMaxRequestBytes {
-		writeGeminiError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes limit", geminiMaxRequestBytes))
+		writeGeminiError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes limit; run /compact or remove large attachments, then retry", geminiMaxRequestBytes))
 		return
 	}
 

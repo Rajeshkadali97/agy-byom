@@ -658,6 +658,8 @@ func TestAudioMultimodalAutoRoute(t *testing.T) {
 
 func TestAudioBearingMP4AcceptsEitherCapability(t *testing.T) {
 	cfg := testConfig()
+	// Only Codex forwards audio/mp4, so audio capability counts there alone.
+	cfg.Providers[1].API, cfg.Providers[1].AuthType = "openai-responses", "chatgpt-oauth"
 	cfg.Providers[1].Models[0].Inputs = []string{"text", "audio"}
 	cfg.Providers[1].Models = append(cfg.Providers[1].Models,
 		config.ModelConfig{ID: "video-only", Enabled: true, Inputs: []string{"text", "video"}},

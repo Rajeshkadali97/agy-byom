@@ -24,6 +24,7 @@ type signatureScrubReader struct {
 	inString    bool
 	stringStart bool // nothing of the current string has been read yet
 	discard     bool // the current string is a signature being replaced
+	modified    bool // at least one signature was replaced
 	backslashes int  // backslash run carried over from the previous window
 }
 
@@ -126,6 +127,7 @@ func (r *signatureScrubReader) replaceSyntheticValue() error {
 		_, _ = r.src.Discard(1)
 		r.out.WriteString(`"` + protocol.PlaceholderThoughtSignature + `"`)
 		r.inString, r.discard, r.backslashes = true, true, 0
+		r.modified = true
 	}
 	return nil
 }

@@ -527,6 +527,13 @@ func GeminiToResponses(req *GeminiRequest, opts ResponsesOptions) (*ResponsesReq
 			if opts.CodexBackend && out.Reasoning.Effort != "none" {
 				out.Reasoning.Summary = "auto"
 			}
+		} else if strings.EqualFold(effort, "off") && declaresOff(opts.Model) {
+			// Codex has no "none", so it gets its lowest effort.
+			if opts.CodexBackend {
+				out.Reasoning = &ResponsesReasoning{Effort: "low", Summary: "auto"}
+			} else {
+				out.Reasoning = &ResponsesReasoning{Effort: "none"}
+			}
 		}
 	}
 

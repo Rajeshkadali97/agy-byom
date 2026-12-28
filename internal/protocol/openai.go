@@ -480,6 +480,8 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 		}
 		if effort != "" && !thinkingOff(effort) {
 			out.ReasoningEffort = mapOpenAIEffort(effort, opts.Model.Thinking.Efforts)
+		} else if thinkingOff(effort) && declaresOff(opts.Model) {
+			out.ReasoningEffort = "none"
 		}
 	}
 

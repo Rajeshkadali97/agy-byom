@@ -170,6 +170,9 @@ var (
 	// sanitizeMaxRequestBytes caps in-memory gzip decompression when checking
 	// for proxy-synthetic thought signatures. Larger bodies are streamed.
 	sanitizeMaxRequestBytes int64 = 256 << 20
+	// sanitizeParseMaxBytes caps the body parsed into a JSON tree, which costs
+	// many times its size. Larger ones are scrubbed as a byte stream.
+	sanitizeParseMaxBytes = 32 << 20
 )
 
 // sanitizeCloudCodeRequestBody strips only signatures that this proxy itself
@@ -196,6 +199,19 @@ func sanitizeCloudCodeRequestBody(raw []byte, contentEncoding string) (out []byt
 		if err != nil || closeErr != nil {
 			return raw, false, false, false
 		}
+	}
+
+	if !bytes.Contains(decoded, []byte("thoughtSignature")) && !bytes.Contains(decoded, []byte("thought_signature")) {
+		return raw, false, false, false
+	}
+	if len(decoded) > sanitizeParseMaxBytes {
+		scrubber := newSignatureScrubReader(bytes.NewReader(decoded))
+		var scrubbed bytes.Buffer
+		scrubbed.Grow(len(decoded) + signatureScrubWindow)
+		if _, err := scrubbed.ReadFrom(scrubber); err != nil || !scrubber.modified {
+			return raw, false, false, false
+		}
+		return scrubbed.Bytes(), isGzip, true, false
 	}
 
 	var doc any
