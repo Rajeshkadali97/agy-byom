@@ -13,6 +13,7 @@ All notable changes to **agy-byom** are documented here. Format follows
 
 ### Fixed
 - **Large Cloud Code requests** are forwarded whole instead of being truncated, with synthetic thought signatures removed ([#104](https://github.com/minhdevtry/agy-byom/pull/104)). Thanks [@enderzcx](https://github.com/enderzcx).
+- **Studio renames and removals** no longer move or drop fallback-pool refs of another provider or model whose ID differs only in case or collides while being edited.
 
 ## [1.5.13] - 2026-12-21
 
