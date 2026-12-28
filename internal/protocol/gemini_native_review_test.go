@@ -93,9 +93,9 @@ func TestGeminiToGeminiNativeDegradesUnsupportedMedia(t *testing.T) {
 	if fr := got[4].FunctionResponse; len(fr.Parts) != 0 || fr.Response["omitted_media"] == nil {
 		t.Errorf("nested media not degraded: %+v", fr)
 	}
-	// Image-only: images pass, video is degraded, other documents still pass.
+	// Image-only: images pass, video and audio are degraded, documents still pass.
 	got = translate("text", "image")
-	if got[0].InlineData == nil || !isNote(got[1]) || got[2].InlineData == nil || got[3].FileData == nil {
+	if got[0].InlineData == nil || !isNote(got[1]) || !isNote(got[2]) || got[3].FileData == nil {
 		t.Errorf("image model parts: %+v", got)
 	}
 	if media[0].InlineData == nil || media[0].Text != "" || len(media[4].FunctionResponse.Parts) != 1 || len(media[4].FunctionResponse.Response) != 0 {

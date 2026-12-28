@@ -183,7 +183,20 @@ type GeminiGenConfig struct {
 type GeminiThinkingConfig struct {
 	IncludeThoughts bool   `json:"includeThoughts,omitempty"`
 	ThinkingBudget  int    `json:"thinkingBudget,omitempty"`
+	ZeroBudget      bool   `json:"-"`                       // send "thinkingBudget":0, which omitempty would drop
 	ThinkingLevel   string `json:"thinkingLevel,omitempty"` // MINIMAL, LOW, MEDIUM, HIGH
+}
+
+// MarshalJSON emits an explicit zero budget when ZeroBudget is set.
+func (c GeminiThinkingConfig) MarshalJSON() ([]byte, error) {
+	type plain GeminiThinkingConfig
+	if !c.ZeroBudget {
+		return json.Marshal(plain(c))
+	}
+	return json.Marshal(struct {
+		plain
+		ThinkingBudget int `json:"thinkingBudget"`
+	}{plain: plain(c)})
 }
 
 // GeminiResponse models GenerateContentResponse (used for both unary and SSE chunks).

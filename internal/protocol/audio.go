@@ -41,6 +41,8 @@ func openAIAudioFormat(mime string) string {
 // text note. chatgpt-oauth is assumed to use a Codex account (the default).
 func AudioInputMIMETypes(api, authType string) []string {
 	switch {
+	case api == "gemini-native":
+		return []string{"audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"}
 	case api == "openai-compatible":
 		return []string{"audio/wav", "audio/mpeg"}
 	case api == "openai-responses" && authType == "chatgpt-oauth":

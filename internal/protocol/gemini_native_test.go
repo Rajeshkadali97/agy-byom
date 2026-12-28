@@ -121,15 +121,16 @@ func TestGeminiToGeminiNativeSanitizesAndDoesNotMutate(t *testing.T) {
 	if out.SystemInstruction.Parts[0].Text != "IDE system prompt" || out.SystemInstruction.Parts[1].Text != "Trailing model guidance" {
 		t.Fatalf("unexpected system parts: %+v", out.SystemInstruction.Parts)
 	}
-	// Preserve thought + real native sig, strip synthetic & placeholder sigs.
+	// Preserve thought + real native sig; foreign ones are stripped, except that
+	// a functionCall gets the placeholder Google requires.
 	parts := out.Contents[0].Parts
 	if !parts[0].Thought || parts[0].ThoughtSignature != realSig {
 		t.Fatalf("thought part corrupted: %+v", parts[0])
 	}
-	if parts[1].ThoughtSignature != "" {
+	if want := foreignSignature(parts[1]); parts[1].ThoughtSignature != want {
 		t.Fatalf("synthetic sig not stripped: %q", parts[1].ThoughtSignature)
 	}
-	if parts[2].ThoughtSignature != "" {
+	if want := foreignSignature(parts[2]); parts[2].ThoughtSignature != want {
 		t.Fatalf("placeholder sig not stripped: %q", parts[2].ThoughtSignature)
 	}
 	nested := out.Contents[1].Parts[0].FunctionResponse.Parts
@@ -226,18 +227,6 @@ func TestGeminiToGeminiNativeThinkingModes(t *testing.T) {
 			name:    "mode off omits",
 			model:   config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "off", DefaultLevel: "high"}},
 			wantNil: true,
-		},
-		{
-			name:     "override off omits",
-			model:    config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "high"}},
-			override: "off",
-			wantNil:  true,
-		},
-		{
-			name:     "override none omits",
-			model:    config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "high"}},
-			override: "none",
-			wantNil:  true,
 		},
 		{
 			name:      "gemini-level uses incoming level and clears budget",
@@ -467,4 +456,11 @@ func TestStreamGeminiNativeToGemini(t *testing.T) {
 	if _, err := StreamGeminiNativeToGemini(strings.NewReader(nonSSEErr), &bytes.Buffer{}, nil, "gn/gemini"); err == nil || !strings.Contains(err.Error(), "quota exceeded") {
 		t.Fatalf("expected upstream error message for non-SSE JSON error body, got %v", err)
 	}
+}
+
+func foreignSignature(p GeminiPart) string {
+	if p.FunctionCall != nil {
+		return PlaceholderThoughtSignature
+	}
+	return ""
 }

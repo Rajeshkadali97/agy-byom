@@ -205,8 +205,8 @@ func unsupportedMediaNote(p GeminiPart, model config.ModelConfig) string {
 	return ""
 }
 
-// acceptsGeminiMedia gates images and video on their own input kind. Audio and
-// documents have no Studio input toggle, so any multimodal model receives them.
+// acceptsGeminiMedia gates images, video and audio on their own input kind.
+// Documents have no Studio input toggle, so any multimodal model receives them.
 func acceptsGeminiMedia(model config.ModelConfig, mime string) bool {
 	mime = strings.TrimSpace(mime)
 	switch {
@@ -214,6 +214,8 @@ func acceptsGeminiMedia(model config.ModelConfig, mime string) bool {
 		return model.SupportsMedia("image")
 	case isMimePrefix(mime, "video/"):
 		return model.SupportsMedia("video")
+	case isMimePrefix(mime, "audio/"):
+		return model.SupportsMedia("audio")
 	}
 	return slices.ContainsFunc(model.Inputs, func(in string) bool { return in != "text" })
 }
@@ -241,7 +243,7 @@ func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) 
 		effort = strings.ToLower(strings.TrimSpace(opts.Model.Thinking.DefaultLevel))
 	}
 	if thinkingOff(effort) {
-		return nil
+		return disabledGeminiThinking(mode, opts.Model.Thinking.Efforts)
 	}
 
 	switch mode {
@@ -276,6 +278,29 @@ func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) 
 	}
 }
 
+// disabledGeminiThinking expresses "off" upstream; omitting thinkingConfig
+// would leave the model's default thinking on. Level models cannot disable
+// thinking, so they get their lowest level. Budget models get a zero budget only
+// when they declare "off", because some reject it.
+func disabledGeminiThinking(mode string, efforts []string) *GeminiThinkingConfig {
+	declares := func(level string) bool {
+		return slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(strings.TrimSpace(e), level) })
+	}
+	switch mode {
+	case "gemini-level", "anthropic-adaptive":
+		level := "minimal"
+		if !declares(level) {
+			level = clampEffort("low", filterGeminiThinkingLevels(efforts))
+		}
+		return &GeminiThinkingConfig{ThinkingLevel: level}
+	case "enabled":
+		if declares("off") {
+			return &GeminiThinkingConfig{ZeroBudget: true}
+		}
+	}
+	return nil
+}
+
 func filterGeminiThinkingLevels(efforts []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -298,7 +323,13 @@ func filterGeminiThinkingLevels(efforts []string) []string {
 func cloneGeminiPart(p GeminiPart) GeminiPart {
 	out := p
 	if out.ThoughtSignature != "" && (IsBYOMSyntheticThoughtSignature(out.ThoughtSignature) || IsPlaceholderThoughtSignature(out.ThoughtSignature)) {
-		out.ThoughtSignature = ""
+		// Google rejects a signed-history functionCall without a signature, so
+		// foreign ones become its skip-validation placeholder there.
+		if p.FunctionCall != nil {
+			out.ThoughtSignature = PlaceholderThoughtSignature
+		} else {
+			out.ThoughtSignature = ""
+		}
 	}
 	if p.InlineData != nil {
 		d := *p.InlineData

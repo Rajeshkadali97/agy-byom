@@ -293,7 +293,7 @@ The gateway does not need to extract credentials from Google account storage. Na
 
 ## Highlights
 
-- **Any provider protocol:** Anthropic Messages, OpenAI Chat Completions and OpenAI Responses, with prompt-cache breakpoints and thinking support.
+- **Any provider protocol:** Anthropic Messages, OpenAI Chat Completions, OpenAI Responses and native Gemini (`gemini-native`), with prompt-cache breakpoints and thinking support. Inline audio works on models that declare `audio` input over Chat Completions (WAV, MP3), native Gemini (WAV, MP3, Ogg, WebM) and ChatGPT sign-in (also MP4/M4A).
 - **Multi-account ChatGPT pool** (Free, Plus, Pro): rotation, automatic 429 cooldown, live per-account quota bars.
 - **Kiro subscription:** browser sign-in or session reuse, live credit usage.
 - **Orchestrator + Executor + `/swarm`:** mix your models with native ones; a server-side replay cache avoids cross-model `INVALID_THOUGHT_SIGNATURE` errors.
