@@ -192,6 +192,8 @@ type GeminiResponse struct {
 	UsageMetadata *GeminiUsageMetadata `json:"usageMetadata,omitempty"`
 	ModelVersion  string               `json:"modelVersion,omitempty"`
 	ResponseID    string               `json:"responseId,omitempty"`
+	// PromptFeedback carries the block reason when a prompt yields no candidates.
+	PromptFeedback json.RawMessage `json:"promptFeedback,omitempty"`
 }
 
 type GeminiCandidate struct {
