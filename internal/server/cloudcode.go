@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -683,7 +684,6 @@ func populateBYOMCatalog(
 			var variantKeys []string
 			var variantSuffixes []string
 			defaultIdx := -1
-			highIdx := -1
 			for _, lvl := range levels {
 				modelURL, safe := catalogModelURL(index, cfg, p.ID, wireID, m, lvl.suffix)
 				if !safe {
@@ -703,20 +703,13 @@ func populateBYOMCatalog(
 				if lvl.suffix == wantDefault {
 					defaultIdx = idx
 				}
-				if lvl.suffix == "high" {
-					highIdx = idx
-				}
 				groupLevels = append(groupLevels, map[string]any{
 					"thinkingSuffix":      lvl.suffix,
 					"thinkingDisplayName": lvl.display,
 				})
 			}
 			if defaultIdx < 0 {
-				if highIdx >= 0 {
-					defaultIdx = highIdx
-				} else if len(variantKeys) > 0 {
-					defaultIdx = 0
-				}
+				defaultIdx = slices.Index(variantSuffixes, fallbackThinkingSuffix(variantSuffixes))
 			}
 			defaultSuffix := ""
 			if defaultIdx >= 0 {
@@ -1193,6 +1186,8 @@ func pickDisplayThinkingLevels(m config.ModelConfig) []thinkingLevelSpec {
 		return nil
 	}
 	want := []thinkingLevelSpec{
+		{suffix: "off", display: "Off", levelNum: 0},
+		{suffix: "minimal", display: "Minimal", levelNum: 1},
 		{suffix: "low", display: "Low", levelNum: 1},
 		{suffix: "medium", display: "Medium", levelNum: 2},
 		{suffix: "high", display: "High", levelNum: 3},
@@ -1212,6 +1207,11 @@ func pickDisplayThinkingLevels(m config.ModelConfig) []thinkingLevelSpec {
 	}
 	var out []thinkingLevelSpec
 	for _, spec := range want {
+		// "minimal" is listed only next to "off", so that Off has an
+		// alternative to be picked against.
+		if spec.suffix == "minimal" && !supported["off"] {
+			continue
+		}
 		if supported[spec.suffix] {
 			out = append(out, spec)
 		}
@@ -1247,15 +1247,32 @@ func resolveFlatThinkingSuffix(m config.ModelConfig, levels []thinkingLevelSpec)
 	if len(levels) == 1 {
 		return levels[0].suffix
 	}
-	for _, lvl := range levels {
-		if lvl.suffix == "high" {
-			return "high"
-		}
+	suffixes := make([]string, len(levels))
+	for i, lvl := range levels {
+		suffixes[i] = lvl.suffix
 	}
-	if len(levels) > 0 {
-		return levels[0].suffix
+	if suffix := fallbackThinkingSuffix(suffixes); suffix != "" {
+		return suffix
 	}
 	return "high"
+}
+
+// fallbackThinkingSuffix picks the default level when the configured one is not
+// usable: "high", else the first level that keeps thinking above "minimal",
+// else "minimal". "off" wins only when nothing else is listed, so declaring it
+// never turns thinking off by itself.
+func fallbackThinkingSuffix(suffixes []string) string {
+	if slices.Contains(suffixes, "high") {
+		return "high"
+	}
+	for _, skip := range [][]string{{"off", "minimal"}, {"off"}, nil} {
+		for _, suffix := range suffixes {
+			if !slices.Contains(skip, suffix) {
+				return suffix
+			}
+		}
+	}
+	return ""
 }
 
 func thinkingLevelNumForSuffix(suffix string) int {
