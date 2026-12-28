@@ -76,6 +76,8 @@ curl.exe -fsSL https://raw.githubusercontent.com/minhdevtry/agy-byom/main/get.cm
 
 [Privacy policy](PRIVACY.md) · [Code signing policy](docs/CODE_SIGNING.md)
 
+目前的 Windows 发行版尚未签名；SignPath 正在审核我们的签名配置。启用签名后：Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
 ## 功能简介
 
 **agy-byom 是一款独立的 Antigravity 插件，通过本地网关为 App、IDE 和 CLI 接入模型。** 可接入本地模型或自己的 ChatGPT、Kiro、Anthropic 账号和兼容 OpenAI 的服务。网关调整端点设置和模型列表，不修改 Google 二进制文件。默认监听 `127.0.0.1:24180`，并将请求转发至所选服务。
