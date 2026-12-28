@@ -196,6 +196,7 @@
   "model.badge_reasoning": "reasoning",
   "model.badge_vision": "vision",
   "model.budget_tokens": "Budget tokens (nếu bật)",
+  "model.cap_audio": "Âm thanh",
   "model.cap_executor": "Executor",
   "model.cap_hidden": "Ẩn (chỉ routing)",
   "model.cap_hidden_title": "Giữ bật cho routing/fallback nhưng không hiện trong danh sách chọn model hoặc discovery của Antigravity",

@@ -1279,6 +1279,7 @@ func byomDefaultThinkingLevelNum(m config.ModelConfig) int {
 
 func buildCatalogModelEntry(slot string, modelURL string, p config.ProviderConfig, m config.ModelConfig, cfg config.Config, displayName string, thinkingLevel int, checkpointerTemplate map[string]any) map[string]any {
 	supportsImg := m.SupportsMedia("image") || cfg.Routing.MultimodalAutoRoute
+	supportsAud := m.SupportsMedia("audio") || cfg.Routing.MultimodalAutoRoute
 	supportsVid := m.SupportsMedia("video") || cfg.Routing.MultimodalAutoRoute
 
 	mimeTypes := map[string]bool{
@@ -1289,6 +1290,13 @@ func buildCatalogModelEntry(slot string, modelURL string, p config.ProviderConfi
 		mimeTypes["image/jpeg"] = true
 		mimeTypes["image/webp"] = true
 		mimeTypes["image/gif"] = true
+	}
+	if supportsAud {
+		mimeTypes["audio/wav"] = true
+		mimeTypes["audio/mpeg"] = true
+		mimeTypes["audio/mp4"] = true
+		mimeTypes["audio/ogg"] = true
+		mimeTypes["audio/webm"] = true
 	}
 	if supportsVid {
 		mimeTypes["video/mp4"] = true

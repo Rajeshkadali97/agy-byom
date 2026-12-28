@@ -244,7 +244,7 @@ func GeminiToAnthropic(req *GeminiRequest, opts TranslateOptions) (*AnthropicReq
 							Data:      p.InlineData.Data,
 						},
 					})
-				} else if isMimePrefix(mime, "image/") || isMimePrefix(mime, "video/") {
+				} else if isMimePrefix(mime, "image/") || isMimePrefix(mime, "video/") || isMimePrefix(mime, "audio/") {
 					blocks = append(blocks, AnthropicContentBlock{
 						Type: "text",
 						Text: fmt.Sprintf("[Attached inline media (%s) — not supported by selected model or transport]", mime),
