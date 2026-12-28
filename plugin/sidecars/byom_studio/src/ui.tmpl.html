@@ -4298,26 +4298,15 @@ function bindProviderEvents() {
       });
     }
 
-    // Pools follow a rename only once it is committed: following every keystroke
-    // would capture another entry whose ID matches a half-typed one.
-    const onRename = (input, taken, rename) => {
-      input?.addEventListener('change', () => {
-        const oldId = input.defaultValue.trim();
-        const newId = input.value.trim();
-        if (!newId || newId === oldId || taken(newId)) return;
-        input.defaultValue = newId;
-        rename(oldId, newId);
-      });
-    };
-    onRename(card.querySelector('.p-id'),
-      (id) => (state.config?.providers || []).some((x) => x !== getP() && x.id === id),
-      renameProviderInPools);
+    const provider = getP();
+    trackRename(card.querySelector('.p-id'), provider, () => state.config?.providers || [],
+      (newId) => renameProviderInPools(provider, newId));
 
     card.querySelectorAll('.model-item').forEach((item) => {
       const mi = Number(item.dataset.mi);
-      onRename(item.querySelector('.m-id'),
-        (id) => (getP()?.models || []).some((x, i) => i !== mi && x.id === id),
-        (oldId, newId) => renameModelInPools(getP().id, oldId, newId));
+      const model = provider?.models?.[mi];
+      trackRename(item.querySelector('.m-id'), model, () => provider.models || [],
+        (newId) => renameModelInPools(provider, model, newId));
       item.querySelector('.m-en').addEventListener('change', (e) => {
         const p = getP();
         if (p && p.models[mi]) {
@@ -4372,13 +4361,14 @@ function bindProviderEvents() {
         const targetPid = p.id;
         const targetMid = m.id;
         if (!(await confirmAction(t('model.confirm_remove', { id: targetMid, provider: p.name || targetPid }), t('common.remove'), t('model.remove_title')))) return;
-        const curP = (state.config?.providers || []).find((x) => x.id === targetPid);
-        const curMi = curP ? (curP.models || []).findIndex((x) => x.id === targetMid) : -1;
+        const all = state.config?.providers || [];
+        const curP = all.includes(p) ? p : all.find((x) => x.id === targetPid);
+        const curMi = !curP ? -1 : curP.models.includes(m) ? curP.models.indexOf(m) : curP.models.findIndex((x) => x.id === targetMid);
         if (!curP || curMi < 0) return;
         delete state.openModel[targetPid + '::' + targetMid];
         delete state.modelTest[targetPid + '::' + targetMid];
+        removeFromPools(curP, curP.models[curMi]);
         curP.models.splice(curMi, 1);
-        removeFromPools(targetPid, targetMid);
         markDirty(true);
         renderProviders();
         rerenderRoutingFormPreservingDrafts();
@@ -4409,13 +4399,14 @@ function bindProviderEvents() {
       if (!p) return;
       const targetPid = p.id;
       if (!(await confirmAction(t('provider.confirm_delete', { name: p.name || targetPid, count: (p.models || []).length }), t('common.delete'), t('provider.confirm_delete_title')))) return;
-      const curPi = (state.config?.providers || []).findIndex((x) => x.id === targetPid);
+      const all = state.config?.providers || [];
+      const curPi = all.includes(p) ? all.indexOf(p) : all.findIndex((x) => x.id === targetPid);
       if (curPi < 0) return;
       delete state.openSettings[targetPid];
       delete state.openProvAdvanced[targetPid];
       delete state.discovered[targetPid];
+      removeFromPools(all[curPi]);
       state.config.providers.splice(curPi, 1);
-      removeFromPools(targetPid);
       markDirty(true);
       renderProviders();
       rerenderRoutingFormPreservingDrafts();
@@ -4710,46 +4701,70 @@ function splitRef(ref) {
   return [ref.slice(0, i).toLowerCase(), ref.slice(i + 1)];
 }
 
-// The router matches refs ignoring case and takes the first enabled match, while
-// Go accepts IDs that differ only in case. pid and mid are the IDs before the
-// change (mid is undefined for a whole provider); self is the renamed provider or
-// model, absent once removed. Reports whether ref means it and not another entry.
-function refFollows(ref, pid, mid, self) {
-  const providers = state.config?.providers || [];
-  const entries = providers.flatMap((p) => (p.models || []).map((m) => ({ p, m })));
-  // An exact duplicate only exists mid-edit; the other holder keeps the refs.
-  const duplicated = mid === undefined
-    ? providers.some((p) => p !== self && p.id === pid)
-    : entries.some(({ p, m }) => m !== self && p.id === pid && m.id === mid);
-  if (duplicated) return false;
-  const matches = entries.filter(({ p, m }) =>
-    ((p === self ? pid : p.id) + '/' + (m === self ? mid : m.id)).toLowerCase() === ref.toLowerCase());
-  const winner = matches.find(({ p, m }) => p.enabled && m.enabled) || matches[0];
-  if (winner) return winner.p === self || winner.m === self;
-  // Nothing lists the model: a ref spelled exactly like another provider is its own.
-  const prefix = ref.slice(0, ref.indexOf('/'));
-  return mid !== undefined || !providers.some((p) => p !== self && p.id === prefix);
-}
+// Pools name entries by their last committed ID: the live one can be half-typed
+// or collide with another entry's.
+const committedIds = new WeakMap();
+const poolId = (entry) => committedIds.get(entry) ?? entry.id;
 
-function renameProviderInPools(oldId, newId) {
-  const self = (state.config?.providers || []).find((p) => p.id === newId);
-  mapPoolRefs((ref) => {
-    const [pid, model] = splitRef(ref);
-    return pid === oldId.toLowerCase() && refFollows(ref, oldId, undefined, self) ? newId + '/' + model : ref;
+// Pools follow a rename only once it is committed: following every keystroke
+// would capture another entry whose ID matches a half-typed one.
+function trackRename(input, entry, siblings, follow) {
+  if (!entry) return;
+  if (!committedIds.has(entry)) committedIds.set(entry, entry.id);
+  input?.addEventListener('change', () => {
+    const newId = input.value.trim();
+    if (!newId || newId === poolId(entry)) return;
+    if (siblings().some((x) => x !== entry && (x.id === newId || poolId(x) === newId))) return;
+    follow(newId);
+    committedIds.set(entry, newId);
   });
 }
 
-function renameModelInPools(pid, oldId, newId) {
-  const self = (state.config?.providers || []).filter((p) => p.id === pid)
-    .flatMap((p) => p.models || []).find((m) => m.id === newId);
-  const old = (pid + '/' + oldId).toLowerCase();
-  mapPoolRefs((ref) => (ref.toLowerCase() === old && refFollows(ref, pid, oldId, self) ? pid + '/' + newId : ref));
+// Models a ref can mean: the router matches refs ignoring case.
+function modelsForRef(ref) {
+  const want = ref.toLowerCase();
+  return (state.config?.providers || [])
+    .flatMap((p) => (p.models || []).map((m) => ({ p, m })))
+    .filter(({ p, m }) => (poolId(p) + '/' + poolId(m)).toLowerCase() === want);
 }
 
-function removeFromPools(pid, mid) {
+// A ref no model lists, spelled exactly like another provider, is that provider's.
+function refSpellsOtherProvider(ref, provider) {
+  const prefix = ref.slice(0, ref.indexOf('/'));
+  return (state.config?.providers || []).some((p) => p !== provider && poolId(p) === prefix);
+}
+
+// The router takes the first enabled match, and only that entry's rename moves ref.
+function renameProviderInPools(provider, newId) {
+  const old = poolId(provider).toLowerCase();
   mapPoolRefs((ref) => {
-    const hit = mid === undefined ? splitRef(ref)[0] === pid.toLowerCase() : ref.toLowerCase() === (pid + '/' + mid).toLowerCase();
-    return hit && refFollows(ref, pid, mid) ? '' : ref;
+    const [prefix, model] = splitRef(ref);
+    if (prefix !== old) return ref;
+    const matches = modelsForRef(ref);
+    const winner = matches.find(({ p, m }) => p.enabled && m.enabled) || matches[0];
+    const follows = winner ? winner.p === provider : !refSpellsOtherProvider(ref, provider);
+    return follows ? newId + '/' + model : ref;
+  });
+}
+
+function renameModelInPools(provider, model, newId) {
+  const old = (poolId(provider) + '/' + poolId(model)).toLowerCase();
+  mapPoolRefs((ref) => {
+    if (ref.toLowerCase() !== old) return ref;
+    const matches = modelsForRef(ref);
+    const winner = matches.find(({ p, m }) => p.enabled && m.enabled) || matches[0];
+    return winner?.m === model ? poolId(provider) + '/' + newId : ref;
+  });
+}
+
+// Removal keeps a ref that another model can still serve.
+function removeFromPools(provider, model) {
+  const pid = poolId(provider).toLowerCase();
+  mapPoolRefs((ref) => {
+    const hit = model ? ref.toLowerCase() === pid + '/' + poolId(model).toLowerCase() : splitRef(ref)[0] === pid;
+    if (!hit) return ref;
+    const others = modelsForRef(ref).filter(({ p, m }) => (model ? m !== model : p !== provider));
+    return others.length || (!model && refSpellsOtherProvider(ref, provider)) ? ref : '';
   });
 }
 
