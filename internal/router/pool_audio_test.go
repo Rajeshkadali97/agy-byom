@@ -10,7 +10,7 @@ import (
 // Pool members and global fallbacks must both honor audio signals.
 func TestFallbackPoolKeepsAudioFilter(t *testing.T) {
 	model := func(id string, in ...string) config.ModelConfig {
-		return config.ModelConfig{ID: id, Enabled: true, Input: in}
+		return config.ModelConfig{ID: id, Enabled: true, Inputs: in}
 	}
 	for name, sig := range map[string]protocol.RequestSignals{
 		"audio": {HasAudio: true},
