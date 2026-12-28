@@ -196,6 +196,7 @@
   "model.badge_reasoning": "reasoning",
   "model.badge_vision": "vision",
   "model.budget_tokens": "Budget tokens (if enabled)",
+  "model.cap_audio": "Audio",
   "model.cap_executor": "Executor",
   "model.cap_hidden": "Hidden (routing-only)",
   "model.cap_hidden_title": "Keep enabled for routing/fallback without exposing in Antigravity picker or model discovery",

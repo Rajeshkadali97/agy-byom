@@ -114,7 +114,7 @@ type ModelConfig struct {
 	Name              string              `json:"name"`  // Human-readable name
 	Enabled           bool                `json:"enabled"`
 	Hidden            bool                `json:"hidden,omitempty"` // Keep routable (fallbackOrder/tierMap/subagentRoutes) but omit from the Antigravity catalog and settings.json
-	Inputs            []string            `json:"inputs"`           // ["text"], ["text","image","video"]
+	Inputs            []string            `json:"inputs"`           // ["text"], ["text","image","audio","video"]
 	Reasoning         bool                `json:"reasoning"`
 	Thinking          ThinkingConfig      `json:"thinking"`
 	ContextWindow     int                 `json:"contextWindow"`
@@ -312,7 +312,7 @@ func AutoConfigureSmartRouting(cfg *Config) {
 			allRefs = append(allRefs, ref)
 			lower := strings.ToLower(m.ID + " " + m.Name)
 
-			if m.SupportsMedia("image") || m.SupportsMedia("video") {
+			if m.SupportsMedia("image") || m.SupportsMedia("audio") || m.SupportsMedia("video") {
 				if multiRef == "" {
 					multiRef = ref
 				}

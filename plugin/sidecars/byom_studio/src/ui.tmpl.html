@@ -4117,6 +4117,7 @@ function renderModelRow(p, m, mi) {
         '<div class="pills">' +
           '<label class="pill-chk"><input type="checkbox" class="m-in-text" ' + ((m.inputs || ['text']).includes('text') ? 'checked' : '') + ' /> ' + esc(t('model.cap_text')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-in-img" ' + ((m.inputs || []).includes('image') ? 'checked' : '') + ' /> ' + esc(t('model.cap_image')) + '</label>' +
+          '<label class="pill-chk"><input type="checkbox" class="m-in-aud" ' + ((m.inputs || []).includes('audio') ? 'checked' : '') + ' /> ' + esc(t('model.cap_audio')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-in-vid" ' + ((m.inputs || []).includes('video') ? 'checked' : '') + ' /> ' + esc(t('model.cap_video')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-tools" ' + (m.supportsTools !== false ? 'checked' : '') + ' /> ' + esc(t('model.cap_tools')) + '</label>' +
           '<label class="pill-chk"><input type="checkbox" class="m-preserve-reasoning" ' + (m.preserveReasoning ? 'checked' : '') + ' /> ' + esc(t('model.cap_preserve_reasoning')) + '</label>' +
@@ -4250,6 +4251,7 @@ function bindProviderEvents() {
       const ins = [];
       if (box.querySelector('.m-in-text').checked) ins.push('text');
       if (box.querySelector('.m-in-img').checked) ins.push('image');
+      if (box.querySelector('.m-in-aud')?.checked) ins.push('audio');
       if (box.querySelector('.m-in-vid').checked) ins.push('video');
       m.inputs = ins.length ? ins : ['text'];
       m.supportsTools = box.querySelector('.m-tools').checked;

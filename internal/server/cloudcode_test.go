@@ -1252,3 +1252,41 @@ func TestCloudCodeCheckpointerOnlyInBYOMCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogAudioMimeTypesMatchTransport(t *testing.T) {
+	all := []string{"audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm"}
+	codex := config.ProviderConfig{ID: "chatgpt-sub", Enabled: true, API: "openai-responses", AuthType: "chatgpt-oauth"}
+	audio := []string{"text", "audio"}
+	for _, tc := range []struct {
+		name      string
+		provider  config.ProviderConfig
+		inputs    []string
+		autoRoute string
+		want      int
+	}{
+		{"codex", codex, audio, "", 5},
+		{"chat completions", config.ProviderConfig{ID: "p", API: "openai-compatible"}, audio, "", 2},
+		{"api-key responses", config.ProviderConfig{ID: "p", API: "openai-responses", AuthType: "apiKey"}, audio, "", 0},
+		{"anthropic", config.ProviderConfig{ID: "p", API: "anthropic-messages"}, audio, "", 0},
+		{"reroute to codex", config.ProviderConfig{ID: "p", API: "anthropic-messages"}, []string{"text"}, "chatgpt-sub/hears", 5},
+		{"reroute without audio target", config.ProviderConfig{ID: "p", API: "anthropic-messages"}, []string{"text"}, "missing/model", 0},
+	} {
+		cfg := config.DefaultConfig()
+		target := codex
+		target.Models = []config.ModelConfig{{ID: "hears", Enabled: true, Inputs: audio}}
+		cfg.Providers = []config.ProviderConfig{target}
+		cfg.Routing.MultimodalAutoRoute = tc.autoRoute != ""
+		cfg.Routing.MultimodalModel = tc.autoRoute
+		m := config.ModelConfig{ID: "m", Inputs: tc.inputs}
+		entry := buildCatalogModelEntry("byom/m", "gemini-api://m", tc.provider, m, cfg, "M", 2, nil)
+		mimes := entry["supportedMimeTypes"].(map[string]bool)
+		for i, mime := range all {
+			if mimes[mime] != (i < tc.want) {
+				t.Errorf("%s: %s advertised=%v, want first %d of %v", tc.name, mime, mimes[mime], tc.want, all)
+			}
+		}
+		if !cfg.Routing.MultimodalAutoRoute && mimes["video/mp4"] {
+			t.Errorf("%s: audio-only model must not advertise video/mp4", tc.name)
+		}
+	}
+}

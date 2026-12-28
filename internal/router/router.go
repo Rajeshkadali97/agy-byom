@@ -208,8 +208,9 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	// 5. Multimodal auto-routing: if request has image/video and primary lacks it,
 	// transparently reroute to a capable target, preferring configured fallbacks.
 	needsImage := sig.HasImage && !primary.Model.SupportsMedia("image")
+	needsAudio := sig.HasAudio && !primary.Model.SupportsMedia("audio")
 	needsVideo := sig.HasVideo && !primary.Model.SupportsMedia("video")
-	if cfg.Routing.MultimodalAutoRoute && (needsImage || needsVideo) {
+	if cfg.Routing.MultimodalAutoRoute && (needsImage || needsAudio || needsVideo || !takesAudioMP4(sig, primary.Model)) {
 		allowFallbackSearch := strings.HasPrefix(primary.Reason, "subagent:") && cfg.Routing.FallbackEnabled
 		if mm, ok := findMultimodalTarget(cfg, catalog, sig, guard, allowFallbackSearch); ok {
 			mm.EffortOverride = primary.EffortOverride
@@ -228,7 +229,13 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 				if sig.HasVideo && !target.Model.SupportsMedia("video") {
 					return
 				}
+				if sig.HasAudio && !target.Model.SupportsMedia("audio") {
+					return
+				}
 				if sig.HasImage && !target.Model.SupportsMedia("image") {
+					return
+				}
+				if !takesAudioMP4(sig, target.Model) {
 					return
 				}
 				seen[target.Ref] = true
@@ -268,7 +275,13 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 					if sig.HasVideo && !m.SupportsMedia("video") {
 						continue
 					}
+					if sig.HasAudio && !m.SupportsMedia("audio") {
+						continue
+					}
 					if sig.HasImage && !m.SupportsMedia("image") {
+						continue
+					}
+					if !takesAudioMP4(sig, m) {
 						continue
 					}
 					seen[ref] = true
@@ -334,10 +347,18 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	}, nil
 }
 
+// takesAudioMP4 reports whether m can receive the request's sound-bearing MP4
+// clips, if it has any.
+func takesAudioMP4(sig protocol.RequestSignals, m config.ModelConfig) bool {
+	return !sig.HasAudioMP4 || m.SupportsMedia("audio") || m.SupportsMedia("video")
+}
+
 func findMultimodalTarget(cfg config.Config, catalog map[string]ResolvedTarget, sig protocol.RequestSignals, guard *Guard, allowFallbackSearch bool) (ResolvedTarget, bool) {
 	capable := func(target ResolvedTarget) bool {
 		return (!sig.HasImage || target.Model.SupportsMedia("image")) &&
-			(!sig.HasVideo || target.Model.SupportsMedia("video"))
+			(!sig.HasAudio || target.Model.SupportsMedia("audio")) &&
+			(!sig.HasVideo || target.Model.SupportsMedia("video")) &&
+			takesAudioMP4(sig, target.Model)
 	}
 
 	// Preserve the configured multimodal target for every request. Broader
@@ -597,7 +618,7 @@ func isBackgroundUtilityRequest(reqModel string, sig protocol.RequestSignals) bo
 	if l == "flash_lite" || strings.Contains(l, "flash-lite") || strings.Contains(l, "flash_lite") {
 		return true
 	}
-	if sig.HasImage || sig.HasVideo || sig.HasTools || sig.ApproxInputTokens > 4000 {
+	if sig.HasImage || sig.HasAudio || sig.HasVideo || sig.HasAudioMP4 || sig.HasTools || sig.ApproxInputTokens > 4000 {
 		return false
 	}
 	sys := strings.ToLower(sig.SystemPreview)
