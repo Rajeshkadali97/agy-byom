@@ -41,11 +41,21 @@ func TestOpenAIDialectsSendNoneForDeclaredOff(t *testing.T) {
 }
 
 func TestAnthropicAdaptiveNeverSendsMinimal(t *testing.T) {
-	got := pickerWire(t, "minimal", []string{"off", "minimal", "high"}, func(req *GeminiRequest, m config.ModelConfig, o string) (any, error) {
+	got := pickerWire(t, "minimal", []string{"off", "minimal", "low", "high"}, func(req *GeminiRequest, m config.ModelConfig, o string) (any, error) {
 		m.Thinking.Mode = "anthropic-adaptive"
 		return GeminiToAnthropic(req, TranslateOptions{Model: m, EffortOverride: o})
 	})
 	if strings.Contains(got, `"effort":"minimal"`) || !strings.Contains(got, `"effort":"low"`) {
+		t.Errorf("anthropic: %s", got)
+	}
+}
+
+func TestAnthropicAdaptiveMinimalStaysWithinDeclaredEfforts(t *testing.T) {
+	got := pickerWire(t, "minimal", []string{"off", "high", "max"}, func(req *GeminiRequest, m config.ModelConfig, o string) (any, error) {
+		m.Thinking.Mode = "anthropic-adaptive"
+		return GeminiToAnthropic(req, TranslateOptions{Model: m, EffortOverride: o})
+	})
+	if !strings.Contains(got, `"effort":"high"`) {
 		t.Errorf("anthropic: %s", got)
 	}
 }

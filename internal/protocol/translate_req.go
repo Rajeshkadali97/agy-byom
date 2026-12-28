@@ -567,7 +567,7 @@ func applyThinkingConfig(out *AnthropicRequest, req *GeminiRequest, opts Transla
 		}
 		effort := clampEffort(requestedEffort, efforts)
 		if requestedEffort == "minimal" && declaresOff(opts.Model) {
-			effort = "low"
+			effort = clampEffort("low", efforts)
 		}
 		out.Thinking = &AnthropicThinking{Type: "adaptive"}
 		if effort != "" {

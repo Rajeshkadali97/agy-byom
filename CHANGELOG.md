@@ -6,6 +6,14 @@ All notable changes to **agy-byom** are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- **Fallback pools** (`routing.fallbackPools`) that fail over only among their own models ([#87](https://github.com/minhdevtry/agy-byom/issues/87), [#88](https://github.com/minhdevtry/agy-byom/pull/88)). Thanks [@alcantaraw](https://github.com/alcantaraw).
+- **"Off" thinking level** in the model picker for models that declare it ([#107](https://github.com/minhdevtry/agy-byom/pull/107)). Thanks [@niyyistorm](https://github.com/niyyistorm).
+- **Inline audio and sound-bearing MP4** on dialects that can send them ([#119](https://github.com/minhdevtry/agy-byom/pull/119)). Thanks [@merterenturkucu](https://github.com/merterenturkucu).
+
+### Fixed
+- **Large Cloud Code requests** are forwarded whole instead of being truncated, with synthetic thought signatures removed ([#104](https://github.com/minhdevtry/agy-byom/pull/104)). Thanks [@enderzcx](https://github.com/enderzcx).
+
 ## [1.5.13] - 2026-12-21
 
 ### Added

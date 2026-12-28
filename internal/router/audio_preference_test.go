@@ -67,3 +67,16 @@ func TestSoundMP4NeedsVideoOrCodexAudio(t *testing.T) {
 		t.Errorf("plan = %v, want [a/m c/m]", got)
 	}
 }
+
+// Declaring audio is not enough: the dialect has to be able to send it.
+func TestAudioNeverReroutesToDialectThatCannotSendIt(t *testing.T) {
+	cfg := audioPreferenceConfig([]string{"text", "image"}, []string{"text", "audio"}, []string{"text"})
+	cfg.Providers[1].API = "anthropic-messages"
+	plan, err := Resolve(cfg, "a/m", protocol.RequestSignals{HasAudio: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := refs(plan); !slices.Equal(got, []string{"a/m", "b/m", "c/m"}) {
+		t.Errorf("plan = %v, want the requested model and the configured order", got)
+	}
+}

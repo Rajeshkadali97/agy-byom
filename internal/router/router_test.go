@@ -644,6 +644,7 @@ func TestCompactionRoutingAndEffortPrecedence(t *testing.T) {
 
 func TestAudioMultimodalAutoRoute(t *testing.T) {
 	cfg := testConfig()
+	cfg.Providers[1].API = "openai-compatible" // a dialect that can send audio
 	cfg.Providers[1].Models[0].Inputs = []string{"text", "image", "audio", "video"}
 	cfg.Routing.MultimodalAutoRoute = true
 	cfg.Routing.MultimodalModel = "qwen/qwen4-max"

@@ -212,7 +212,7 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	needsVideo := sig.HasVideo && !primary.Model.SupportsMedia("video")
 	// Unsupported audio degrades to a text note, so it is a preference: look for
 	// a target that also hears, but never give up an image or video reroute.
-	needsAudio := sig.HasAudio && !primary.Model.SupportsMedia("audio")
+	needsAudio := sig.HasAudio && !hearsAudio(primary.Provider, primary.Model)
 	required := needsImage || needsVideo || !takesAudioMP4(sig, primary.Provider, primary.Model)
 	if cfg.Routing.MultimodalAutoRoute && (required || needsAudio) {
 		allowFallbackSearch := strings.HasPrefix(primary.Reason, "subagent:") && cfg.Routing.FallbackEnabled
@@ -358,11 +358,16 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	}, nil
 }
 
+// hearsAudio reports whether m declares audio and its dialect can send it.
+func hearsAudio(p config.ProviderConfig, m config.ModelConfig) bool {
+	return m.SupportsMedia("audio") && len(protocol.AudioInputMIMETypes(p.API, p.AuthType)) > 0
+}
+
 // preferAudio moves targets that accept audio to the front, keeping the
 // configured order otherwise.
 func preferAudio(targets []ResolvedTarget) {
 	rank := func(t ResolvedTarget) int {
-		if t.Model.SupportsMedia("audio") {
+		if hearsAudio(t.Provider, t.Model) {
 			return 0
 		}
 		return 1
@@ -381,7 +386,7 @@ func takesAudioMP4(sig protocol.RequestSignals, p config.ProviderConfig, m confi
 func findMultimodalTarget(cfg config.Config, catalog map[string]ResolvedTarget, sig protocol.RequestSignals, guard *Guard, allowFallbackSearch bool) (ResolvedTarget, bool) {
 	capable := func(target ResolvedTarget) bool {
 		return (!sig.HasImage || target.Model.SupportsMedia("image")) &&
-			(!sig.HasAudio || target.Model.SupportsMedia("audio")) &&
+			(!sig.HasAudio || hearsAudio(target.Provider, target.Model)) &&
 			(!sig.HasVideo || target.Model.SupportsMedia("video")) &&
 			takesAudioMP4(sig, target.Provider, target.Model)
 	}
