@@ -4,7 +4,7 @@
 
 ### A. Gemini Wire Proxy (`/v1beta/*`, `/v1/*`, `/models/*`)
 
-1. **Ingress (`internal/server/proxy.go`)**: reads bounded request bodies (up to 32 MB for multimodal payloads). `:countTokens` is estimated locally without hitting upstream providers.
+1. **Ingress (`internal/server/proxy.go`)**: reads bounded request bodies (up to 256 MiB for multimodal payloads; larger bodies get `413` with `status: INVALID_ARGUMENT` and are not forwarded). This limit applies to these Gemini routes only; Cloud Code passthrough streams larger bodies instead of rejecting them (§3). `:countTokens` is estimated locally without hitting upstream providers.
 2. **Guardrails (`internal/router/breaker.go`)**:
    - Enforces a sliding 60-second rate limit (`MaxRequestsPerMinute`) and concurrency cap (`MaxConcurrent`).
 3. **Smart Router (`internal/router/router.go`)**:
@@ -35,7 +35,7 @@
   - `POST /v1internal:listExperiments` → `InjectOrchestratorRolesIntoExperiments` (injects BYOM models into both `orchestrators` and `executors`, respecting per-model `roles` filters)
   - `GET /v1alpha:fetchConfig` (AICode Mendel) → `InjectOrchestratorRolesIntoAICodeConfig`
 - **Hidden Models** (`hidden: true`) are skipped by the catalog injection, by CLI/hub `settings.json` sync and by `/models` / `/v1beta/models` discovery, but stay routable as fallback, tier-map and subagent targets, so quota-pool or alias targets do not clutter the picker.
-- All other CloudCode/AICode traffic—including every prompt sent to native Google/Claude/GPT models—is forwarded via `handleUpstreamPassthrough` with the session's own OAuth headers. On `POST` `:generateContent`, `:streamGenerateContent`, and `:countTokens`, `sanitizeCloudCodeRequestBody` strips only legacy BYOM-synthetic `thoughtSignature` markers (fail-open; genuine native Google signatures and untouched bodies pass through byte-for-byte).
+- All other CloudCode/AICode traffic—including every prompt sent to native Google/Claude/GPT models—is forwarded via `handleUpstreamPassthrough` with the session's own OAuth headers. On `POST` `:generateContent`, `:streamGenerateContent`, and `:countTokens`, `sanitizeCloudCodeRequestBody` strips only legacy BYOM-synthetic `thoughtSignature` markers (fail-open; genuine native Google signatures and untouched bodies pass through byte-for-byte). Bodies over 256 MiB (on the wire, or after gzip decompression) are not rejected: they stream to the primary upstream only (no multi-upstream retry), and generation requests pass through `signatureScrubReader` (`sigscrub.go`), which holds a 64 KiB window, sends gzip decompressed, and writes the placeholder over every synthetic marker, including on non-`functionCall` parts.
 
 ### B2. Three Integration Surfaces (`internal/antigravity/`)
 

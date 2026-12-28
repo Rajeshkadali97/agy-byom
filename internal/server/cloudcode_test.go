@@ -336,7 +336,7 @@ func TestSanitizeCloudCodeRequestBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, stripped, modified := sanitizeCloudCodeRequestBody([]byte(tt.body), "")
+			out, stripped, modified, _ := sanitizeCloudCodeRequestBody([]byte(tt.body), "")
 			if stripped || !modified {
 				t.Fatalf("want modified without stripping encoding; got stripped=%v modified=%v", stripped, modified)
 			}
@@ -355,12 +355,12 @@ func TestSanitizeCloudCodeRequestBody(t *testing.T) {
 
 func TestSanitizeCloudCodeRequestBodyPreservesNativeSignatureAndFastPath(t *testing.T) {
 	raw := []byte(` { "parts" : [{"thoughtSignature":"native-google-signature"}] } `)
-	out, stripped, modified := sanitizeCloudCodeRequestBody(raw, "")
+	out, stripped, modified, _ := sanitizeCloudCodeRequestBody(raw, "")
 	if stripped || modified || string(out) != string(raw) {
 		t.Fatalf("native or unchanged body should be forwarded byte-for-byte: stripped=%v modified=%v out=%q", stripped, modified, out)
 	}
 	plain := []byte(`{"prompt":"no signature"}`)
-	out, stripped, modified = sanitizeCloudCodeRequestBody(plain, "")
+	out, stripped, modified, _ = sanitizeCloudCodeRequestBody(plain, "")
 	if stripped || modified || string(out) != string(plain) {
 		t.Fatalf("signature-free fast path changed body: stripped=%v modified=%v out=%q", stripped, modified, out)
 	}
@@ -473,8 +473,9 @@ func TestHandleUpstreamPassthroughStreamsOversizedBodyWithoutTruncation(t *testi
 	if !bytes.Equal(received, payload) {
 		t.Fatalf("upstream received truncated or altered body: got %d bytes, want %d bytes", len(received), len(payload))
 	}
-	if gotContentLen != int64(len(payload)) {
-		t.Fatalf("expected Content-Length %d preserved, got %d", len(payload), gotContentLen)
+	// Generation bodies are scrubbed in flight, so their length is not known upfront.
+	if gotContentLen != -1 {
+		t.Fatalf("expected chunked upstream request, got Content-Length %d", gotContentLen)
 	}
 }
 

@@ -1521,7 +1521,7 @@ func (s *Server) handleGeminiUpstreamPassthrough(w http.ResponseWriter, r *http.
 func writeGeminiError(w http.ResponseWriter, code int, msg string) {
 	status := "INTERNAL"
 	switch code {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 		status = "INVALID_ARGUMENT"
 	case http.StatusUnauthorized, http.StatusForbidden:
 		status = "PERMISSION_DENIED"
