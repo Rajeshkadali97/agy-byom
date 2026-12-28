@@ -6620,19 +6620,46 @@ function splitRef(ref) {
   return [ref.slice(0, i).toLowerCase(), ref.slice(i + 1)];
 }
 
+// The router matches refs ignoring case and takes the first enabled match, while
+// Go accepts IDs that differ only in case. pid and mid are the IDs before the
+// change (mid is undefined for a whole provider); self is the renamed provider or
+// model, absent once removed. Reports whether ref means it and not another entry.
+function refFollows(ref, pid, mid, self) {
+  const providers = state.config?.providers || [];
+  const entries = providers.flatMap((p) => (p.models || []).map((m) => ({ p, m })));
+  // An exact duplicate only exists mid-edit; the other holder keeps the refs.
+  const duplicated = mid === undefined
+    ? providers.some((p) => p !== self && p.id === pid)
+    : entries.some(({ p, m }) => m !== self && p.id === pid && m.id === mid);
+  if (duplicated) return false;
+  const matches = entries.filter(({ p, m }) =>
+    ((p === self ? pid : p.id) + '/' + (m === self ? mid : m.id)).toLowerCase() === ref.toLowerCase());
+  const winner = matches.find(({ p, m }) => p.enabled && m.enabled) || matches[0];
+  if (winner) return winner.p === self || winner.m === self;
+  // Nothing lists the model: a ref spelled exactly like another provider is its own.
+  const prefix = ref.slice(0, ref.indexOf('/'));
+  return mid !== undefined || !providers.some((p) => p !== self && p.id === prefix);
+}
+
 function renameProviderInPools(oldId, newId) {
-  mapPoolRefs((ref) => (splitRef(ref)[0] === oldId.toLowerCase() ? newId + '/' + splitRef(ref)[1] : ref));
+  const self = (state.config?.providers || []).find((p) => p.id === newId);
+  mapPoolRefs((ref) => {
+    const [pid, model] = splitRef(ref);
+    return pid === oldId.toLowerCase() && refFollows(ref, oldId, undefined, self) ? newId + '/' + model : ref;
+  });
 }
 
 function renameModelInPools(pid, oldId, newId) {
+  const self = (state.config?.providers || []).filter((p) => p.id === pid)
+    .flatMap((p) => p.models || []).find((m) => m.id === newId);
   const old = (pid + '/' + oldId).toLowerCase();
-  mapPoolRefs((ref) => (ref.toLowerCase() === old ? pid + '/' + newId : ref));
+  mapPoolRefs((ref) => (ref.toLowerCase() === old && refFollows(ref, pid, oldId, self) ? pid + '/' + newId : ref));
 }
 
 function removeFromPools(pid, mid) {
   mapPoolRefs((ref) => {
     const hit = mid === undefined ? splitRef(ref)[0] === pid.toLowerCase() : ref.toLowerCase() === (pid + '/' + mid).toLowerCase();
-    return hit ? '' : ref;
+    return hit && refFollows(ref, pid, mid) ? '' : ref;
   });
 }
 
