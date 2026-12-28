@@ -336,7 +336,7 @@ func TestSanitizeCloudCodeRequestBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, stripped, modified := sanitizeCloudCodeRequestBody([]byte(tt.body), "")
+			out, stripped, modified, _ := sanitizeCloudCodeRequestBody([]byte(tt.body), "")
 			if stripped || !modified {
 				t.Fatalf("want modified without stripping encoding; got stripped=%v modified=%v", stripped, modified)
 			}
@@ -355,12 +355,12 @@ func TestSanitizeCloudCodeRequestBody(t *testing.T) {
 
 func TestSanitizeCloudCodeRequestBodyPreservesNativeSignatureAndFastPath(t *testing.T) {
 	raw := []byte(` { "parts" : [{"thoughtSignature":"native-google-signature"}] } `)
-	out, stripped, modified := sanitizeCloudCodeRequestBody(raw, "")
+	out, stripped, modified, _ := sanitizeCloudCodeRequestBody(raw, "")
 	if stripped || modified || string(out) != string(raw) {
 		t.Fatalf("native or unchanged body should be forwarded byte-for-byte: stripped=%v modified=%v out=%q", stripped, modified, out)
 	}
 	plain := []byte(`{"prompt":"no signature"}`)
-	out, stripped, modified = sanitizeCloudCodeRequestBody(plain, "")
+	out, stripped, modified, _ = sanitizeCloudCodeRequestBody(plain, "")
 	if stripped || modified || string(out) != string(plain) {
 		t.Fatalf("signature-free fast path changed body: stripped=%v modified=%v out=%q", stripped, modified, out)
 	}
@@ -416,6 +416,66 @@ func TestCloudCodeGzipGenerationRequestSanitizedAndEncodingRemoved(t *testing.T)
 	}
 	if bytes.Contains(upstreamBody, []byte(synthetic)) || !bytes.Contains(upstreamBody, []byte("c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I=")) {
 		t.Fatalf("upstream body wasn't sanitized: %s", upstreamBody)
+	}
+}
+
+func TestHandleUpstreamPassthroughStreamsOversizedBodyWithoutTruncation(t *testing.T) {
+	origLimit := passthroughBufferLimit
+	passthroughBufferLimit = 64
+	t.Cleanup(func() { passthroughBufferLimit = origLimit })
+
+	var received []byte
+	var gotContentLen int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		received, err = io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		gotContentLen = r.ContentLength
+		if !json.Valid(received) {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	store, err := config.NewStore(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	srv := New(store, telemetry.NewStore(filepath.Join(dir, "data")))
+	srv.cloudCode.overrideURL = upstream.URL
+
+	payload := []byte(`{"request":{"contents":[{"parts":[{"text":"` + strings.Repeat("a", 512) + `"}]}]}}`)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1internal:streamGenerateContent?alt=sse", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("expected 200 for oversized streaming passthrough, got %d: %s", resp.StatusCode, body)
+	}
+	if !bytes.Equal(received, payload) {
+		t.Fatalf("upstream received truncated or altered body: got %d bytes, want %d bytes", len(received), len(payload))
+	}
+	// Generation bodies are scrubbed in flight, so their length is not known upfront.
+	if gotContentLen != -1 {
+		t.Fatalf("expected chunked upstream request, got Content-Length %d", gotContentLen)
 	}
 }
 
