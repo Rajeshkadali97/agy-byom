@@ -186,3 +186,63 @@ func TestModelOutsidePoolsPreservesGlobalFallbackOrder(t *testing.T) {
 		t.Fatalf("outside-pool fallbacks = %v, want global fallbackOrder preserved", got)
 	}
 }
+
+// A model ID that itself contains "/" must not let a pool entry without its
+// provider prefix claim another pool's provider/model target.
+func TestFallbackPoolSlashModelIDDoesNotCrossPools(t *testing.T) {
+	cfg := poolTestConfig()
+	cfg.Providers[0].Models = append(cfg.Providers[0].Models,
+		config.ModelConfig{ID: "local/alias", Enabled: true, Inputs: []string{"text"}})
+	cfg.Routing.FallbackPools = map[string]config.FallbackPoolConfig{
+		"a": {Models: []string{"local/alias", "free-1/gemini-3.8-flash"}},
+		"b": {Models: []string{"paid-1/local/alias", "paid-2/gemini-4-carbon"}},
+	}
+	if err := config.ValidateConfig(&cfg); err != nil {
+		t.Fatalf("ValidateConfig: %v", err)
+	}
+
+	for primary, want := range map[string][]string{
+		"paid-1/local/alias":      {"paid-2/gemini-4-carbon"},
+		"free-1/gemini-3.8-flash": {},
+	} {
+		plan, err := Resolve(cfg, primary, protocol.RequestSignals{}, nil)
+		if err != nil {
+			t.Fatalf("Resolve %s: %v", primary, err)
+		}
+		if got := fallbackRefs(plan); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s fallbacks = %v, want %v", primary, got, want)
+		}
+	}
+}
+
+// A ref naming a disabled provider must not resolve to another provider's model
+// ID of the same spelling.
+func TestFallbackPoolDisabledProviderRefDoesNotCrossPools(t *testing.T) {
+	cfg := poolTestConfig()
+	cfg.Providers = append(cfg.Providers,
+		config.ProviderConfig{
+			ID: "anthropic", Name: "Anthropic", Enabled: false, API: "anthropic-messages",
+			BaseURL: "https://api.example.com", APIKey: config.NewSecret("sk-5"),
+			Models: []config.ModelConfig{{ID: "claude", Enabled: true}},
+		},
+		config.ProviderConfig{
+			ID: "openrouter", Name: "OpenRouter", Enabled: true, API: "openai-compatible",
+			BaseURL: "https://api.example.com", APIKey: config.NewSecret("sk-6"),
+			Models: []config.ModelConfig{{ID: "anthropic/claude", Enabled: true}},
+		})
+	cfg.Routing.FallbackPools = map[string]config.FallbackPoolConfig{
+		"a": {Models: []string{"anthropic/claude", "free-1/gemini-3.8-flash"}},
+		"b": {Models: []string{"openrouter/anthropic/claude", "paid-2/gemini-4-carbon"}},
+	}
+	if err := config.ValidateConfig(&cfg); err != nil {
+		t.Fatalf("ValidateConfig: %v", err)
+	}
+
+	plan, err := Resolve(cfg, "openrouter/anthropic/claude", protocol.RequestSignals{}, nil)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if got, want := fallbackRefs(plan), []string{"paid-2/gemini-4-carbon"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("fallbacks = %v, want %v", got, want)
+	}
+}

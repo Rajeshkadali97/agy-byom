@@ -2432,6 +2432,7 @@ const I18N = {
     "routing.fallback_order_suffix": "per line)",
     "routing.fallback_pools_add": "+ Add pool",
     "routing.fallback_pools_desc": "Keep failover within each named pool instead of jumping to the global fallback order.",
+    "routing.fallback_pools_duplicate_name": "Fallback pool names must be unique. “{name}” is used more than once.",
     "routing.fallback_pools_empty": "No fallback pools configured. Click + Add pool to create one.",
     "routing.fallback_pools_isolated": "Isolated",
     "routing.fallback_pools_label": "Fallback pools (isolated by pool)",
@@ -3066,6 +3067,7 @@ const I18N = {
     "routing.fallback_order_suffix": ")",
     "routing.fallback_pools_add": "+ Thêm pool",
     "routing.fallback_pools_desc": "Giữ failover trong từng nhóm thay vì nhảy sang danh sách fallback toàn cục.",
+    "routing.fallback_pools_duplicate_name": "Tên fallback pool không được trùng. “{name}” đang được dùng nhiều lần.",
     "routing.fallback_pools_empty": "Chưa có fallback pool nào. Nhấn + Thêm pool để tạo.",
     "routing.fallback_pools_isolated": "Cô lập",
     "routing.fallback_pools_label": "Fallback pool (cô lập theo nhóm)",
@@ -3700,6 +3702,7 @@ const I18N = {
     "routing.fallback_order_suffix": "）",
     "routing.fallback_pools_add": "+ 添加池",
     "routing.fallback_pools_desc": "将故障转移限制在各自命名的池内，而不跳转到全局回退顺序。",
+    "routing.fallback_pools_duplicate_name": "回退池名称不能重复。“{name}”被使用了多次。",
     "routing.fallback_pools_empty": "尚未配置回退池。点击“+ 添加池”创建一个。",
     "routing.fallback_pools_isolated": "隔离",
     "routing.fallback_pools_label": "回退池（按池隔离）",
@@ -6576,6 +6579,18 @@ function collectFallbackPoolCardsFromDOM() {
   }));
 }
 
+// Pools serialize into an object keyed by trimmed name, so a repeated name would
+// silently drop a card before the gateway could reject it.
+function findDuplicateFallbackPoolName() {
+  const seen = new Set();
+  for (const card of collectFallbackPoolCardsFromDOM()) {
+    const name = card.name.trim();
+    if (name && seen.has(name)) return name;
+    seen.add(name);
+  }
+  return '';
+}
+
 function appendEmptyFallbackPoolCard() {
   const host = $('#rt-fallback-pools-list');
   if (!host) return;
@@ -7108,6 +7123,13 @@ async function saveConfig() {
     markDirty(true, false);
     setTab('more', 'routing');
     bad.select?.focus?.();
+    return false;
+  }
+  const dupPool = findDuplicateFallbackPoolName();
+  if (dupPool) {
+    toast(t('routing.fallback_pools_duplicate_name', { name: dupPool }), 'err');
+    markDirty(true, false);
+    setTab('more', 'routing');
     return false;
   }
   collectRoutingAndSync();

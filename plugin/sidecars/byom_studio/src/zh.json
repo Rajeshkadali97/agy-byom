@@ -364,6 +364,7 @@
   "routing.fallback_order_suffix": "）",
   "routing.fallback_pools_add": "+ 添加池",
   "routing.fallback_pools_desc": "将故障转移限制在各自命名的池内，而不跳转到全局回退顺序。",
+  "routing.fallback_pools_duplicate_name": "回退池名称不能重复。“{name}”被使用了多次。",
   "routing.fallback_pools_empty": "尚未配置回退池。点击“+ 添加池”创建一个。",
   "routing.fallback_pools_isolated": "隔离",
   "routing.fallback_pools_label": "回退池（按池隔离）",

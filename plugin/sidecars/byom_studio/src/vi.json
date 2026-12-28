@@ -364,6 +364,7 @@
   "routing.fallback_order_suffix": ")",
   "routing.fallback_pools_add": "+ Thêm pool",
   "routing.fallback_pools_desc": "Giữ failover trong từng nhóm thay vì nhảy sang danh sách fallback toàn cục.",
+  "routing.fallback_pools_duplicate_name": "Tên fallback pool không được trùng. “{name}” đang được dùng nhiều lần.",
   "routing.fallback_pools_empty": "Chưa có fallback pool nào. Nhấn + Thêm pool để tạo.",
   "routing.fallback_pools_isolated": "Cô lập",
   "routing.fallback_pools_label": "Fallback pool (cô lập theo nhóm)",

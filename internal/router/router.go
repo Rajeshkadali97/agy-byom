@@ -2,7 +2,6 @@ package router
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"agy-byom/internal/config"
@@ -239,9 +238,12 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 		}
 
 		poolIsolated := false
-		if _, pool, inPool := findFallbackPool(cfg, catalog, primary.Ref); inPool {
+		if pool, inPool := findFallbackPool(cfg, primary.Ref); inPool {
 			for _, ref := range pool.Models {
-				appendFallback(ref)
+				// Full refs only: a bare ID or alias could name another pool's model.
+				if target, ok := lookupTarget(catalog, ref); ok && strings.EqualFold(target.Ref, strings.TrimSpace(ref)) {
+					appendFallback(ref)
+				}
 			}
 			poolIsolated = pool.IsIsolated()
 		}
@@ -619,25 +621,16 @@ func isBackgroundUtilityRequest(reqModel string, sig protocol.RequestSignals) bo
 	return false
 }
 
-func findFallbackPool(cfg config.Config, catalog map[string]ResolvedTarget, primaryRef string) (string, config.FallbackPoolConfig, bool) {
-	if len(cfg.Routing.FallbackPools) == 0 || strings.TrimSpace(primaryRef) == "" {
-		return "", config.FallbackPoolConfig{}, false
-	}
-	names := make([]string, 0, len(cfg.Routing.FallbackPools))
-	for name := range cfg.Routing.FallbackPools {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		pool := cfg.Routing.FallbackPools[name]
+// findFallbackPool returns the pool listing primaryRef. Pool members match only
+// as full provider/model refs, never by bare model ID or alias, so
+// ValidateConfig's one-pool-per-ref rule also holds for resolved targets.
+func findFallbackPool(cfg config.Config, primaryRef string) (config.FallbackPoolConfig, bool) {
+	for _, pool := range cfg.Routing.FallbackPools {
 		for _, ref := range pool.Models {
 			if strings.EqualFold(strings.TrimSpace(ref), primaryRef) {
-				return name, pool, true
-			}
-			if target, ok := lookupTarget(catalog, ref); ok && target.Ref == primaryRef {
-				return name, pool, true
+				return pool, true
 			}
 		}
 	}
-	return "", config.FallbackPoolConfig{}, false
+	return config.FallbackPoolConfig{}, false
 }

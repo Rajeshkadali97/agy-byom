@@ -104,7 +104,7 @@ func pruneDanglingFallback(cfg config.Config) (config.Config, []string) {
 			var keptPool []string
 			for _, ref := range pool.Models {
 				probe := config.Config{Providers: cfg.Providers}
-				probe.Routing.FallbackOrder = []string{ref}
+				probe.Routing.FallbackPools = map[string]config.FallbackPoolConfig{name: {Models: []string{ref}}}
 				if len(danglingRoutingRefs(probe)) > 0 {
 					removed = append(removed, ref)
 					poolsChanged = true

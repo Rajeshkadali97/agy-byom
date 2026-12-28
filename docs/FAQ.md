@@ -84,6 +84,22 @@ The key is wrong, expired or lacks access to that model. `agy-byom doctor` probe
 
 By default the gateway falls back only on network errors, `5xx`, `408`, `429` and context overflow. Add more statuses with `agy-byom settings --fallback-on-statuses 402,403` (accepts codes, `4xx`, `5xx` or `any`; request-level 400-class errors stay capped as described above).
 
+### Keep failover inside a group of keys or models (fallback pools)
+
+By default every model shares `routing.fallbackOrder`, followed by the remaining enabled models. To keep a group apart, add it to `routing.fallbackPools` in `config.json` or in **BYOM Studio → More → Routing → Fallback pools**:
+
+```json
+"fallbackPools": {
+  "carbon": { "models": ["paid-1/gemini-4-carbon", "paid-2/gemini-4-carbon"] }
+}
+```
+
+- Fallbacks apply only while `routing.fallbackEnabled` is on.
+- Write every entry as `provider/model-id`. Bare model IDs and aliases are ignored, and `agy-byom doctor` reports them.
+- A model can belong to one pool only.
+- A pool is isolated unless you set `"isolated": false`: when the request's primary model is in the pool, only pool members are tried. With `false`, pool members go first, then the global order.
+- Isolation applies to fallbacks. Routing rules (tiers, subagents, multimodal reroute) still choose the primary model, and that model decides which pool is used.
+
 ### I am behind a corporate proxy
 
 Set `agy-byom settings --proxy-url http://proxy.example.net:8080`. Loopback targets always connect directly, `NO_PROXY` is honored, and `HTTP_PROXY`/`HTTPS_PROXY` apply when no URL is set. Details: [Optional outbound proxy](../README.md#optional-outbound-proxy).

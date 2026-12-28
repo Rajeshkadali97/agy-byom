@@ -84,6 +84,22 @@ Key sai, hết hạn hoặc không có quyền với model đó. `agy-byom docto
 
 Mặc định gateway chỉ chuyển sang model dự phòng khi lỗi mạng, `5xx`, `408`, `429` và tràn context. Thêm mã khác bằng `agy-byom settings --fallback-on-statuses 402,403` (nhận mã cụ thể, `4xx`, `5xx` hoặc `any`; các lỗi nhóm 400 do chính request vẫn bị giới hạn như đã nêu ở trên).
 
+### Giữ fallback trong một nhóm key hoặc model (fallback pool)
+
+Mặc định mọi model dùng chung `routing.fallbackOrder`, sau đó đến các model còn lại đang bật. Để tách riêng một nhóm, thêm nó vào `routing.fallbackPools` trong `config.json` hoặc tại **BYOM Studio → More → Routing → Fallback pools**:
+
+```json
+"fallbackPools": {
+  "carbon": { "models": ["paid-1/gemini-4-carbon", "paid-2/gemini-4-carbon"] }
+}
+```
+
+- Fallback chỉ hoạt động khi `routing.fallbackEnabled` đang bật.
+- Ghi mỗi mục dạng `provider/model-id`. ID model trần và alias bị bỏ qua, và `agy-byom doctor` sẽ báo.
+- Mỗi model chỉ thuộc một pool.
+- Pool được cô lập trừ khi đặt `"isolated": false`: khi model chính của request nằm trong pool, chỉ các thành viên của pool được thử. Với `false`, thành viên pool được thử trước, sau đó đến thứ tự chung.
+- Cô lập chỉ áp dụng cho fallback. Các luật định tuyến (tier, subagent, chuyển hướng đa phương tiện) vẫn chọn model chính, và model đó quyết định pool nào được dùng.
+
 ### Tôi đang đứng sau proxy của công ty
 
 Đặt `agy-byom settings --proxy-url http://proxy.example.net:8080`. Đích loopback luôn kết nối trực tiếp, `NO_PROXY` được tôn trọng, và `HTTP_PROXY`/`HTTPS_PROXY` áp dụng khi chưa đặt URL. Chi tiết: [Proxy cho kết nối ra ngoài](../README.vi.md#proxy-cho-kết-nối-ra-ngoài-tùy-chọn).

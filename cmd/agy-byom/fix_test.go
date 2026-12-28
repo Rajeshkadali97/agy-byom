@@ -204,3 +204,22 @@ func TestPruneDanglingFallbackPrunesPools(t *testing.T) {
 		t.Fatalf("expected all-dangling pool 'drop' removed, got %+v", got.Routing.FallbackPools)
 	}
 }
+
+// Pool entries match only as full provider/model refs in the router, so doctor
+// and fix must treat anything else (bare model ID or alias) as dangling.
+func TestPoolRefsMustBeFullProviderModelRefs(t *testing.T) {
+	cfg := fixCfg()
+	cfg.Routing = config.RoutingConfig{}
+	cfg.Providers[0].Models = []config.ModelConfig{{ID: "m1", Enabled: true}, {ID: "vendor/m2", Alias: "short", Enabled: true}}
+	cfg.Routing.FallbackPools = map[string]config.FallbackPoolConfig{
+		"a": {Models: []string{"P/m1", "p/vendor/m2", "vendor/m2", "p/short"}},
+	}
+
+	if got := danglingRoutingRefs(cfg); len(got) != 2 {
+		t.Fatalf("dangling = %v, want vendor/m2 and p/short", got)
+	}
+	pruned, _ := pruneDanglingFallback(cfg)
+	if got := strings.Join(pruned.Routing.FallbackPools["a"].Models, ","); got != "P/m1,p/vendor/m2" {
+		t.Fatalf("pool = %s", got)
+	}
+}

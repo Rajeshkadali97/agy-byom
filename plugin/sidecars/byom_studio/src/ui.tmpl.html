@@ -4672,6 +4672,18 @@ function collectFallbackPoolCardsFromDOM() {
   }));
 }
 
+// Pools serialize into an object keyed by trimmed name, so a repeated name would
+// silently drop a card before the gateway could reject it.
+function findDuplicateFallbackPoolName() {
+  const seen = new Set();
+  for (const card of collectFallbackPoolCardsFromDOM()) {
+    const name = card.name.trim();
+    if (name && seen.has(name)) return name;
+    seen.add(name);
+  }
+  return '';
+}
+
 function appendEmptyFallbackPoolCard() {
   const host = $('#rt-fallback-pools-list');
   if (!host) return;
@@ -5204,6 +5216,13 @@ async function saveConfig() {
     markDirty(true, false);
     setTab('more', 'routing');
     bad.select?.focus?.();
+    return false;
+  }
+  const dupPool = findDuplicateFallbackPoolName();
+  if (dupPool) {
+    toast(t('routing.fallback_pools_duplicate_name', { name: dupPool }), 'err');
+    markDirty(true, false);
+    setTab('more', 'routing');
     return false;
   }
   collectRoutingAndSync();
