@@ -6113,6 +6113,7 @@ function bindProviderEvents() {
               if (state.openModel[oldKey]) { state.openModel[nextKey] = true; delete state.openModel[oldKey]; }
               if (state.modelTest[oldKey]) { state.modelTest[nextKey] = state.modelTest[oldKey]; delete state.modelTest[oldKey]; }
             }
+            holdPoolId(p);
             p.id = newId;
             card.dataset.pid = newId;
           }
@@ -6147,6 +6148,7 @@ function bindProviderEvents() {
       const newId = box.querySelector('.m-id').value.trim();
       if (newId && newId !== m.id) {
         if (state.openModel[oldKey]) { state.openModel[p.id + '::' + newId] = true; delete state.openModel[oldKey]; }
+        holdPoolId(m);
         m.id = newId;
       }
       m.alias = box.querySelector('.m-alias').value.trim();
@@ -6211,15 +6213,12 @@ function bindProviderEvents() {
       });
     }
 
-    const provider = getP();
-    trackRename(card.querySelector('.p-id'), provider, () => state.config?.providers || [],
-      (newId) => renameProviderInPools(provider, newId));
+    trackRename(card.querySelector('.p-id'), getP, () => state.config?.providers || [], renameProviderInPools);
 
     card.querySelectorAll('.model-item').forEach((item) => {
       const mi = Number(item.dataset.mi);
-      const model = provider?.models?.[mi];
-      trackRename(item.querySelector('.m-id'), model, () => provider.models || [],
-        (newId) => renameModelInPools(provider, model, newId));
+      trackRename(item.querySelector('.m-id'), () => getP()?.models?.[mi], () => getP()?.models || [],
+        (model, newId) => renameModelInPools(getP(), model, newId));
       item.querySelector('.m-en').addEventListener('change', (e) => {
         const p = getP();
         if (p && p.models[mi]) {
@@ -6620,17 +6619,19 @@ function splitRef(ref) {
 // or collide with another entry's.
 const committedIds = new WeakMap();
 const poolId = (entry) => committedIds.get(entry) ?? entry.id;
+function holdPoolId(entry) {
+  if (!committedIds.has(entry)) committedIds.set(entry, entry.id);
+}
 
 // Pools follow a rename only once it is committed: following every keystroke
 // would capture another entry whose ID matches a half-typed one.
-function trackRename(input, entry, siblings, follow) {
-  if (!entry) return;
-  if (!committedIds.has(entry)) committedIds.set(entry, entry.id);
+function trackRename(input, getEntry, siblings, follow) {
   input?.addEventListener('change', () => {
+    const entry = getEntry();
     const newId = input.value.trim();
-    if (!newId || newId === poolId(entry)) return;
+    if (!entry || !newId || newId === poolId(entry)) return;
     if (siblings().some((x) => x !== entry && (x.id === newId || poolId(x) === newId))) return;
-    follow(newId);
+    follow(entry, newId);
     committedIds.set(entry, newId);
   });
 }

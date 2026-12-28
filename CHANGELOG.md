@@ -19,6 +19,7 @@ All notable changes to **agy-byom** are documented here. Format follows
 - **Inline audio and sound-bearing MP4** on dialects that can send them ([#119](https://github.com/minhdevtry/agy-byom/pull/119)). Thanks [@merterenturkucu](https://github.com/merterenturkucu).
 
 ### Fixed
+- **Windows: updating from 1.5.13 or earlier** with Studio Update or `agy-byom update` starts the new gateway and moves the autostart from the Startup `.vbs` to the `HKCU` Run key.
 - **Windows: a second `agy-byom serve`** (another port or config folder, or with `AGY_BYOM_NO_USER_ENV=1`) no longer repoints or removes the running gateway's variables in `HKCU\Environment`.
 - **Large Cloud Code requests** are forwarded whole instead of being truncated, with synthetic thought signatures removed ([#104](https://github.com/minhdevtry/agy-byom/pull/104)). Thanks [@enderzcx](https://github.com/enderzcx).
 - **Studio renames and removals** no longer move or drop fallback-pool refs of another provider or model whose ID differs only in case or collides while being edited.
