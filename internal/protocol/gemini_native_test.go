@@ -127,26 +127,26 @@ func TestGeminiToGeminiNativeSanitizesAndDoesNotMutate(t *testing.T) {
 	if !parts[0].Thought || parts[0].ThoughtSignature != realSig {
 		t.Fatalf("thought part corrupted: %+v", parts[0])
 	}
-	if want := foreignSignature(parts[1]); parts[1].ThoughtSignature != want {
-		t.Fatalf("synthetic sig not stripped: %q", parts[1].ThoughtSignature)
+	if parts[1].ThoughtSignature != PlaceholderThoughtSignature {
+		t.Fatalf("first functionCall needs the placeholder: %q", parts[1].ThoughtSignature)
 	}
-	if want := foreignSignature(parts[2]); parts[2].ThoughtSignature != want {
+	if parts[2].ThoughtSignature != "" {
 		t.Fatalf("placeholder sig not stripped: %q", parts[2].ThoughtSignature)
 	}
 	nested := out.Contents[1].Parts[0].FunctionResponse.Parts
 	if nested[0].ThoughtSignature != "" || nested[1].ThoughtSignature != realSig {
 		t.Fatalf("nested FunctionResponse parts sanitized incorrectly: %+v", nested)
 	}
-	// Tools normalized from parametersJsonSchema -> parameters.
+	// JSON Schema stays in parametersJsonSchema, normalized.
 	if len(out.Tools) != 1 || len(out.Tools[0].FunctionDeclarations) != 1 {
 		t.Fatalf("unexpected tools: %+v", out.Tools)
 	}
 	decl := out.Tools[0].FunctionDeclarations[0]
-	if decl.ParametersJsonSchema != nil {
-		t.Fatal("expected ParametersJsonSchema to be cleared")
+	if decl.Parameters != nil {
+		t.Fatal("expected no Parameters")
 	}
-	if decl.Parameters["type"] != "object" {
-		t.Fatalf("expected normalized type=object, got %v", decl.Parameters["type"])
+	if decl.ParametersJsonSchema["type"] != "object" {
+		t.Fatalf("expected normalized type=object, got %v", decl.ParametersJsonSchema["type"])
 	}
 	// MaxOutputTokens clamped to model MaxTokens.
 	if out.GenerationConfig.MaxOutputTokens != 16384 {
@@ -235,7 +235,7 @@ func TestGeminiToGeminiNativeThinkingModes(t *testing.T) {
 		},
 		{
 			name:      "anthropic-adaptive on gemini-native maps to thinkingLevel",
-			model:     config.ModelConfig{ID: "m", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "anthropic-adaptive", DefaultLevel: "low"}},
+			model:     config.ModelConfig{ID: "gemini-helium", Reasoning: true, Thinking: config.ThinkingConfig{Mode: "anthropic-adaptive", DefaultLevel: "low"}},
 			override:  "minimal",
 			wantLevel: "minimal",
 		},
@@ -394,7 +394,7 @@ func TestGeminiNativeUnaryToGemini(t *testing.T) {
 	if resp.Candidates[0].Content.Parts[0].ThoughtSignature != sig || !resp.Candidates[0].Content.Parts[0].Thought {
 		t.Fatalf("thought/signature not preserved: %+v", resp.Candidates[0].Content.Parts[0])
 	}
-	if usage.InputTokens != 100 || usage.CacheReadTokens != 20 || usage.OutputTokens != 45 || usage.ThoughtTokens != 15 || usage.StopReason != "STOP" || usage.ResponseID != "resp_123" {
+	if usage.InputTokens != 100 || usage.CacheReadTokens != 20 || usage.OutputTokens != 60 || usage.ThoughtTokens != 15 || usage.StopReason != "STOP" || usage.ResponseID != "resp_123" {
 		t.Fatalf("unexpected usage: %+v", usage)
 	}
 
@@ -424,7 +424,7 @@ func TestStreamGeminiNativeToGemini(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StreamGeminiNativeToGemini failed: %v", err)
 	}
-	if usage.InputTokens != 40 || usage.CacheReadTokens != 10 || usage.OutputTokens != 10 || usage.ThoughtTokens != 4 || usage.StopReason != "STOP" {
+	if usage.InputTokens != 40 || usage.CacheReadTokens != 10 || usage.OutputTokens != 14 || usage.ThoughtTokens != 4 || usage.StopReason != "STOP" {
 		t.Fatalf("unexpected usage: %+v", usage)
 	}
 	if !strings.Contains(out.String(), `"thought":true`) || !strings.Contains(out.String(), sig) || !strings.Contains(out.String(), `"finishReason":"STOP"`) {
@@ -456,11 +456,4 @@ func TestStreamGeminiNativeToGemini(t *testing.T) {
 	if _, err := StreamGeminiNativeToGemini(strings.NewReader(nonSSEErr), &bytes.Buffer{}, nil, "gn/gemini"); err == nil || !strings.Contains(err.Error(), "quota exceeded") {
 		t.Fatalf("expected upstream error message for non-SSE JSON error body, got %v", err)
 	}
-}
-
-func foreignSignature(p GeminiPart) string {
-	if p.FunctionCall != nil {
-		return PlaceholderThoughtSignature
-	}
-	return ""
 }

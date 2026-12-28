@@ -10,6 +10,8 @@ import (
 
 const reviewValidChunk = `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}]}` + "\n\n"
 
+const reviewFinished = reviewValidChunk + `data: {"candidates":[{"finishReason":"STOP"}]}` + "\n\n"
+
 func drainNative(sse string) error {
 	_, err := StreamGeminiNativeChunks(strings.NewReader(sse), "gn/m", func(*GeminiResponse) error { return nil })
 	return err
@@ -24,13 +26,13 @@ func TestStreamGeminiNativeTruncatedTailIsTypedError(t *testing.T) {
 
 func TestStreamGeminiNativeTolerantOfLegitimateEvents(t *testing.T) {
 	for name, sse := range map[string]string{
-		"comment keepalive":       reviewValidChunk + ": keepalive\n\nevent: ping\n\n",
-		"empty object keepalive":  reviewValidChunk + "data: {}\n\n",
-		"usage only":              reviewValidChunk + `data: {"usageMetadata":{"promptTokenCount":1}}` + "\n",
+		"comment keepalive":       reviewFinished + ": keepalive\n\nevent: ping\n\n",
+		"empty object keepalive":  reviewFinished + "data: {}\n\n",
+		"usage only":              reviewFinished + `data: {"usageMetadata":{"promptTokenCount":1}}` + "\n",
 		"finishReason only":       reviewValidChunk + `data: {"candidates":[{"finishReason":"STOP"}]}` + "\n",
-		"junk then recovery":      reviewValidChunk + "data: ping\n\n" + reviewValidChunk,
+		"junk then recovery":      reviewValidChunk + "data: ping\n\n" + reviewFinished,
 		"junk after finishReason": `data: {"candidates":[{"finishReason":"STOP"}]}` + "\n\ndata: ping\n",
-		"DONE":                    reviewValidChunk + "data: [DONE]\n",
+		"DONE":                    reviewFinished + "data: [DONE]\n",
 		"promptFeedback only":     `data: {"promptFeedback":{"blockReason":"SAFETY"}}` + "\n",
 	} {
 		if err := drainNative(sse); err != nil {

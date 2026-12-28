@@ -106,6 +106,18 @@ Set `agy-byom settings --proxy-url http://proxy.example.net:8080`. Loopback targ
 
 ## Install, update and removal
 
+### Going back to an older version after adding a `gemini-native` provider
+
+Version 1.5.13 and older do not know the `gemini-native` dialect and reject the whole configuration, so none of your providers load. Before you downgrade, edit `config.json` (`~/.config/agy-byom/` on Linux, `~/Library/Application Support/agy-byom/` on macOS, `%AppData%\agy-byom\` on Windows) and keep a copy of it. For each `gemini-native` provider, either remove it, or for Google AI Studio set:
+
+```json
+"api": "openai-compatible",
+"auth": "bearer",
+"baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai"
+```
+
+If you already downgraded, make the same edit and start the gateway again.
+
 ### `agy-byom: command not found`
 
 Add `~/.local/bin` to your `PATH`. On macOS: [TROUBLESHOOTING_MACOS.md, section 2](TROUBLESHOOTING_MACOS.md#2-agy-byom-command-not-found-after-installing).

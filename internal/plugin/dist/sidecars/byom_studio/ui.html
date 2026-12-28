@@ -5973,7 +5973,7 @@ function renderModelRow(p, m, mi) {
   const key = p.id + '::' + m.id;
   const advOpen = !!state.openModel[key];
   const test = state.modelTest[key];
-  const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
+  const defaultThinkingMode = geminiThinkingMode(p.api, m.id);
   const mode = m.thinking?.mode || (m.reasoning ? defaultThinkingMode : 'off');
   const pills =
     '<span class="badge b-gray">' + fmt(m.contextWindow || 0) + '</span>' +
@@ -6342,7 +6342,7 @@ function bindProviderEvents() {
       p.models = p.models || [];
       if (p.models.some((m) => m.id === id)) { toast(t('model.already_exists', { id }), 'err'); return; }
       const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro';
-      const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
+      const defaultThinkingMode = geminiThinkingMode(p.api, id);
       p.models.push({
         id, alias: uniqueAlias(id), name: id, enabled: true,
         inputs: ['text'], reasoning: isReasoning,
@@ -6368,7 +6368,7 @@ function bindProviderEvents() {
         const isGeminiModel = (p.baseUrl || '').toLowerCase().includes('generativelanguage.googleapis.com') && String(dm.id || '').toLowerCase().includes('gemini');
         const isReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || isGeminiModel;
         const modelReasoning = dm.reasoning !== undefined ? dm.reasoning !== false : isReasoning;
-        const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
+        const defaultThinkingMode = geminiThinkingMode(p.api, dm.id);
         const efforts = (dm.reasoningEfforts && dm.reasoningEfforts.length) ? dm.reasoningEfforts : ['low', 'medium', 'high'];
         p.models.push({
           id: dm.id, alias: uniqueAlias(dm.id), name: dm.name || dm.id, enabled: true,
@@ -7560,6 +7560,12 @@ async function fetchModelsForProvider(pi, btn) {
   }
 }
 
+// Gemini 2.5 takes thinkingBudget, newer Gemini models thinkingLevel.
+function geminiThinkingMode(api, id) {
+  if (api !== 'gemini-native') return 'anthropic-adaptive';
+  return String(id || '').toLowerCase().includes('gemini-2.5') ? 'enabled' : 'gemini-level';
+}
+
 function addProviderPreset(kind) {
   if (!state.config) { toast(t('provider.offline_add'), 'err'); return; }
   const n = state.config.providers.length + 1;
@@ -7598,8 +7604,7 @@ function addProviderPreset(kind) {
   const fallbackReasoning = p.api === 'anthropic-messages' || p.api === 'openai-responses' || p.api === 'gemini-native' || p.api === 'kiro' || !!p.reasoning;
   const defaults = p.defaultModels || (p.model ? [{ id: p.model, name: p.model, inputs: ['text'], reasoning: fallbackReasoning, contextWindow: p.contextWindow || 200000, maxTokens: p.maxTokens || 32768, defaultMaxOut: 16384, supportsTools: true }] : []);
   const aliases = new Set();
-  const defaultThinkingMode = p.api === 'gemini-native' ? 'gemini-level' : 'anthropic-adaptive';
-  const models = defaults.map((m) => ({
+    const models = defaults.map((m) => ({
     ...m,
     alias: uniqueAlias(m.alias || m.id, '', aliases),
     name: m.name || m.id,
@@ -7608,7 +7613,7 @@ function addProviderPreset(kind) {
     reasoning: !!m.reasoning,
     thinking: {
       ...m.thinking,
-      mode: m.thinking?.mode || (m.reasoning ? defaultThinkingMode : 'off'),
+      mode: m.thinking?.mode || (m.reasoning ? geminiThinkingMode(p.api, m.id) : 'off'),
       efforts: m.thinking?.efforts?.length ? [...m.thinking.efforts] : ['low', 'medium', 'high'],
       defaultLevel: m.thinking?.defaultLevel || 'high',
     },

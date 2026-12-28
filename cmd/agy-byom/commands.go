@@ -465,6 +465,9 @@ func cmdAddProvider(args []string) error {
 			defaultMode := "anthropic-adaptive"
 			if api == "gemini-native" {
 				defaultMode = "gemini-level"
+				if strings.Contains(strings.ToLower(mid), "gemini-2.5") {
+					defaultMode = "enabled" // 2.5 takes thinkingBudget
+				}
 			}
 			mc.Thinking = config.ThinkingConfig{
 				Mode:         defaultMode,

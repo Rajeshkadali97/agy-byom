@@ -42,7 +42,9 @@ func openAIAudioFormat(mime string) string {
 func AudioInputMIMETypes(api, authType string) []string {
 	switch {
 	case api == "gemini-native":
-		return []string{"audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"}
+		// The documented types, plus audio/mp4 which is sent as audio/m4a.
+		return []string{"audio/wav", "audio/mpeg", "audio/mp3", "audio/m4a", "audio/mp4", "audio/aac", "audio/flac",
+			"audio/ogg", "audio/webm", "audio/aiff", "audio/opus", "audio/l16", "audio/alaw", "audio/mulaw"}
 	case api == "openai-compatible":
 		return []string{"audio/wav", "audio/mpeg"}
 	case api == "openai-responses" && authType == "chatgpt-oauth":
@@ -50,6 +52,41 @@ func AudioInputMIMETypes(api, authType string) []string {
 	default:
 		return nil
 	}
+}
+
+// geminiAudioMIME maps audio aliases to the names Gemini documents and leaves
+// every other type alone.
+func geminiAudioMIME(mime string) string {
+	base, _, _ := strings.Cut(mime, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	if !strings.HasPrefix(base, "audio/") {
+		return mime
+	}
+	switch base {
+	case "audio/x-wav", "audio/wave", "audio/vnd.wave":
+		return "audio/wav"
+	case "audio/mp4", "audio/x-m4a":
+		return "audio/m4a"
+	case "audio/x-aac":
+		return "audio/aac"
+	case "audio/x-flac":
+		return "audio/flac"
+	case "audio/x-aiff":
+		return "audio/aiff"
+	case "audio/x-mp3", "audio/x-mpeg":
+		return "audio/mpeg"
+	case "audio/x-ogg":
+		return "audio/ogg"
+	case "audio/l16", "audio/alaw", "audio/mulaw":
+		return mime // raw samples need their rate parameter
+	}
+	return base
+}
+
+// ForwardsAudioMP4Video reports whether a dialect sends a sound-bearing
+// video/mp4 upstream as audio.
+func ForwardsAudioMP4Video(api, authType string) bool {
+	return api == "openai-responses" && authType == "chatgpt-oauth"
 }
 
 // codexInlineAudioMIME maps an inline Gemini media part to a Codex input_audio

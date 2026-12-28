@@ -24,7 +24,7 @@ func TestGeminiNativeAudioNeedsAudioInput(t *testing.T) {
 		}
 	}
 	types := AudioInputMIMETypes("gemini-native", "apiKey")
-	if !slices.Contains(types, "audio/wav") || slices.Contains(types, "audio/mp4") {
+	if !slices.Contains(types, "audio/wav") || !slices.Contains(types, "audio/m4a") {
 		t.Errorf("gemini-native audio types = %v", types)
 	}
 }

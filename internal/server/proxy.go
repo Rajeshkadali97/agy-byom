@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +136,13 @@ func (s *Server) handleGeminiProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targets := append([]router.ResolvedTarget{plan.Primary}, plan.Fallbacks...)
+	// Passthrough forwards fields the bridge does not model; see CaptureNativeFields.
+	if slices.ContainsFunc(targets, func(t router.ResolvedTarget) bool { return t.Provider.API == "gemini-native" }) {
+		if err := protocol.CaptureNativeFields(rawBody, &gReq); err != nil {
+			writeGeminiError(w, http.StatusBadRequest, "invalid Gemini JSON request: "+err.Error())
+			return
+		}
+	}
 	reqID := newRequestID()
 	start := time.Now()
 

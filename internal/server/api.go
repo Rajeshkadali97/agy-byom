@@ -610,6 +610,7 @@ func resolveActionProvider(cfg config.Config, req providerActionReq) (config.Pro
 		prov.FastMode = saved.FastMode
 		prov.Models = append([]config.ModelConfig(nil), saved.Models...)
 	}
+	config.NormalizeGeminiNative(&prov)
 	if err := config.ValidateUpstreamURL(prov.BaseURL, cfg.Server.AllowInsecureLAN); err != nil {
 		return config.ProviderConfig{}, "", err
 	}
@@ -755,6 +756,8 @@ type discoveredModel struct {
 func discoveryKind(prov config.ProviderConfig, u *url.URL) string {
 	identity := strings.ToLower(prov.ID + " " + u.Hostname())
 	switch {
+	case prov.API == "gemini-native":
+		return "gemini"
 	case strings.Contains(identity, "workers-ai") || strings.Contains(identity, "cloudflare") && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/ai/v1"):
 		return "workers-ai"
 	case strings.Contains(identity, "dashscope"):
@@ -783,12 +786,17 @@ func discoveryURL(prov config.ProviderConfig) (*url.URL, string, error) {
 	if kind == "workers-ai" && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/ai/v1") {
 		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1") + "/models/search"
 	} else {
+		if base := strings.TrimRight(u.Path, "/"); kind == "gemini" && !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
+			u.Path = base + "/v1beta"
+		}
 		u, err = url.Parse(buildModelsListURL(u.String()))
 		if err != nil {
 			return nil, "", errors.New("invalid model discovery URL")
 		}
 	}
 	switch kind {
+	case "gemini":
+		query.Set("pageSize", "1000")
 	case "workers-ai":
 		query.Set("page", "1")
 		query.Set("per_page", "100")
@@ -887,6 +895,9 @@ func (s *Server) discoverProviderModels(ctx context.Context, cfg config.Config, 
 		newModels := 0
 		for _, raw := range entries {
 			m, ok := parseDiscoveredModel(raw, kind, isGoogleAI)
+			if kind == "gemini" {
+				m.ID, m.Name = strings.TrimPrefix(m.ID, "models/"), strings.TrimPrefix(m.Name, "models/")
+			}
 			if !ok || seenModels[m.ID] {
 				continue
 			}
@@ -911,7 +922,8 @@ func (s *Server) discoverProviderModels(ctx context.Context, cfg config.Config, 
 			u = nextURL
 			continue
 		}
-		if newModels == 0 {
+		// A Gemini page can hold only filtered-out models and still have a next one.
+		if newModels == 0 && kind != "gemini" {
 			break
 		}
 		query := u.Query()
@@ -925,7 +937,7 @@ func (s *Server) discoverProviderModels(ctx context.Context, cfg config.Config, 
 			query.Set("page", strconv.Itoa(page+1))
 		case "dashscope":
 			query.Set("page_no", strconv.Itoa(page+1))
-		case "fireworks":
+		case "fireworks", "gemini":
 			token := discoveryString(obj, "nextPageToken", "next_page_token")
 			if token == "" || seenTokens[token] {
 				return endpoint, models, nil

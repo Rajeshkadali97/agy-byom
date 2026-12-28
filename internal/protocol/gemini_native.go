@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,12 +15,30 @@ import (
 	"agy-byom/internal/config"
 )
 
-var geminiSupportedThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh"}
+// geminiModelLevels lists the thinkingLevel values Google documents per model,
+// most specific prefix first.
+var geminiModelLevels = []struct {
+	prefix string
+	levels []string
+}{
+	{"gemini-helium", []string{"minimal", "low", "medium", "high", "xhigh"}},
+	{"gemini-4-neon", []string{"low", "medium", "high", "xhigh"}},
+	{"gemini-4-hydrogen", []string{"low", "medium", "high", "xhigh"}},
+	{"gemini-3.6-flash", []string{"minimal", "low", "medium", "high"}},
+	{"gemini-3.5-flash-lite", []string{"minimal", "low", "medium", "high"}},
+	{"gemini-3.1-flash-lite-image", []string{"minimal", "high"}},
+	{"gemini-3.1-flash-lite", []string{"minimal", "low", "medium", "high"}},
+	{"gemini-3-flash", []string{"minimal", "low", "medium", "high"}},
+	{"gemini-3-pro", []string{"low", "high"}},
+	{"gemini-nano-banana", []string{"minimal", "medium", "high"}},
+	{"gemini-robotics-er-2", []string{"minimal", "low", "medium", "high"}},
+}
 
 // Typed errors for native Gemini responses that carry nothing usable.
 var (
 	ErrGeminiEmptyStream       = errors.New("empty gemini SSE stream")
 	ErrGeminiMalformedStream   = errors.New("malformed gemini SSE stream")
+	ErrGeminiTruncatedStream   = errors.New("gemini SSE stream ended without finishReason")
 	ErrGeminiEmptyResponse     = errors.New("empty gemini upstream response")
 	ErrGeminiMalformedResponse = errors.New("decode gemini unary response")
 )
@@ -55,7 +74,11 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 
 	out := &GeminiRequest{
 		CachedContent: req.CachedContent,
+		Extra:         maps.Clone(req.Extra),
 	}
+	// "model" names the BYOM entry and "labels" is rejected by the Gemini API.
+	delete(out.Extra, "model")
+	delete(out.Extra, "labels")
 
 	// Normalize system_instruction -> systemInstruction and append model SystemPrompt.
 	var sysParts []GeminiPart
@@ -88,6 +111,7 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 					copied.Parts[j] = cloneGeminiPart(p)
 				}
 				degradeUnsupportedMedia(copied.Parts, opts.Model)
+				repairParts(c.Role, copied.Parts)
 			}
 			out.Contents[i] = copied
 		}
@@ -98,32 +122,41 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 		req.ToolConfig.FunctionCallingConfig != nil &&
 		strings.EqualFold(strings.TrimSpace(req.ToolConfig.FunctionCallingConfig.Mode), "NONE")
 
-	if opts.Model.SupportsTools && !toolChoiceNone {
+	if opts.Model.SupportsTools {
+		hasDecls := false
 		for _, t := range req.Tools {
-			var decls []GeminiFunctionDeclaration
+			// Server-side tools (googleSearch, codeExecution, ...) live in Extra;
+			// NONE only turns function calling off.
+			tool := GeminiTool{Extra: t.Extra}
 			for _, fn := range t.FunctionDeclarations {
-				if strings.TrimSpace(fn.Name) == "" {
+				if toolChoiceNone || strings.TrimSpace(fn.Name) == "" {
 					continue
 				}
-				decls = append(decls, GeminiFunctionDeclaration{
-					Name:        fn.Name,
-					Description: fn.Description,
-					Parameters:  normalizeJSONSchema(fn.EffectiveParameters()),
-				})
+				// parameters takes Google's Schema subset only, so JSON Schema
+				// must stay in parametersJsonSchema.
+				if len(fn.ParametersJsonSchema) > 0 {
+					fn.ParametersJsonSchema = normalizeJSONSchema(fn.ParametersJsonSchema)
+					fn.Parameters = nil
+				}
+				tool.FunctionDeclarations = append(tool.FunctionDeclarations, fn)
 			}
-			if len(decls) > 0 {
-				out.Tools = append(out.Tools, GeminiTool{FunctionDeclarations: decls})
+			hasDecls = hasDecls || len(tool.FunctionDeclarations) > 0
+			if len(tool.FunctionDeclarations) > 0 || len(tool.Extra) > 0 {
+				out.Tools = append(out.Tools, tool)
 			}
 		}
-		if len(out.Tools) > 0 && req.ToolConfig != nil && req.ToolConfig.FunctionCallingConfig != nil {
-			fcc := req.ToolConfig.FunctionCallingConfig
-			copiedFCC := &GeminiFunctionCallingConfig{
-				Mode: fcc.Mode,
+		if len(out.Tools) > 0 && req.ToolConfig != nil {
+			tc := *req.ToolConfig
+			if !hasDecls {
+				tc.FunctionCallingConfig = nil
+			} else if tc.FunctionCallingConfig != nil {
+				fcc := *tc.FunctionCallingConfig
+				fcc.AllowedFunctionNames = slices.Clone(fcc.AllowedFunctionNames)
+				tc.FunctionCallingConfig = &fcc
 			}
-			if len(fcc.AllowedFunctionNames) > 0 {
-				copiedFCC.AllowedFunctionNames = append([]string(nil), fcc.AllowedFunctionNames...)
+			if tc.FunctionCallingConfig != nil || len(tc.Extra) > 0 {
+				out.ToolConfig = &tc
 			}
-			out.ToolConfig = &GeminiToolConfig{FunctionCallingConfig: copiedFCC}
 		}
 	}
 
@@ -134,27 +167,15 @@ func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiReq
 		}
 	}
 
-	gc := &GeminiGenConfig{
-		MaxOutputTokens: resolveMaxOutputTokens(req, opts),
-	}
+	gc := &GeminiGenConfig{}
 	var incomingStops []string
 	if req.GenerationConfig != nil {
-		src := req.GenerationConfig
-		if src.Temperature != nil {
-			v := *src.Temperature
-			gc.Temperature = &v
-		}
-		if src.TopP != nil {
-			v := *src.TopP
-			gc.TopP = &v
-		}
-		if src.TopK != nil {
-			v := *src.TopK
-			gc.TopK = &v
-		}
-		gc.ResponseMimeType = src.ResponseMimeType
-		incomingStops = src.StopSequences
+		*gc = *req.GenerationConfig
+		gc.Temperature, gc.TopP, gc.TopK = clonePtr(gc.Temperature), clonePtr(gc.TopP), clonePtr(gc.TopK)
+		incomingStops = gc.StopSequences
+		gc.StopSequences = nil
 	}
+	gc.MaxOutputTokens = resolveMaxOutputTokens(req, opts)
 	if merged := mergeStopSequences(incomingStops, opts.Model.StopSequences); len(merged) > 0 {
 		gc.StopSequences = merged
 	}
@@ -171,6 +192,7 @@ func degradeUnsupportedMedia(parts []GeminiPart, model config.ModelConfig) {
 		p := &parts[i]
 		if note := unsupportedMediaNote(*p, model); note != "" {
 			p.Text, p.InlineData, p.FileData = note, nil, nil
+			p.Extra = nil // videoMetadata and friends describe the removed media
 		}
 		fr := p.FunctionResponse
 		if fr == nil {
@@ -220,148 +242,192 @@ func acceptsGeminiMedia(model config.ModelConfig, mime string) bool {
 	return slices.ContainsFunc(model.Inputs, func(in string) bool { return in != "text" })
 }
 
+// geminiModelName is the lower-case model ID without "models/" or a gateway prefix.
+func geminiModelName(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	return id[strings.LastIndex(id, "/")+1:]
+}
+
 func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) *GeminiThinkingConfig {
 	if !opts.Model.Reasoning || thinkingOff(opts.Model.Thinking.Mode) {
 		return nil
 	}
 
+	name := geminiModelName(opts.Model.ID)
 	mode := strings.ToLower(strings.TrimSpace(opts.Model.Thinking.Mode))
-	if mode == "" {
+	// Neither value says anything about Gemini, so the model ID decides: 2.5
+	// takes thinkingBudget, newer models thinkingLevel.
+	if mode == "" || mode == "anthropic-adaptive" {
 		mode = "gemini-level"
+		if strings.HasPrefix(name, "gemini-2.5") {
+			mode = "enabled"
+		}
 	}
 
 	effort := strings.ToLower(strings.TrimSpace(opts.EffortOverride))
-	incomingBudget := 0
+	incomingBudget, clientOff := 0, false
 	if effort == "" && req != nil && req.GenerationConfig != nil && req.GenerationConfig.ThinkingConfig != nil {
 		tc := req.GenerationConfig.ThinkingConfig
 		effort = strings.ToLower(strings.TrimSpace(tc.ThinkingLevel))
-		if tc.ThinkingBudget > 0 {
-			incomingBudget = tc.ThinkingBudget
-		}
+		incomingBudget = tc.ThinkingBudget // -1 asks for dynamic thinking
+		clientOff = tc.ZeroBudget && effort == ""
 	}
 	if effort == "" {
 		effort = strings.ToLower(strings.TrimSpace(opts.Model.Thinking.DefaultLevel))
 	}
-	if thinkingOff(effort) {
-		return disabledGeminiThinking(mode, opts.Model.Thinking.Efforts)
+	if clientOff || thinkingOff(effort) {
+		return disabledGeminiThinking(mode, opts.Model, clientOff)
 	}
 
 	switch mode {
-	case "gemini-level", "anthropic-adaptive":
-		supported := filterGeminiThinkingLevels(opts.Model.Thinking.Efforts)
+	case "gemini-level":
 		if effort == "" {
 			effort = "high"
 		}
 		return &GeminiThinkingConfig{
 			IncludeThoughts: true,
-			ThinkingLevel:   clampEffort(effort, supported),
-			ThinkingBudget:  0,
+			ThinkingLevel:   clampEffort(effort, geminiThinkingLevels(opts.Model)),
 		}
 	case "enabled":
 		budget := incomingBudget
-		if budget <= 0 {
+		if budget == 0 {
 			budget = opts.Model.Thinking.BudgetTokens
 		}
-		if budget <= 0 && effort != "" {
-			budget = effortToBudget(effort)
+		if budget == 0 && effort != "" {
+			// Thinking counts against maxOutputTokens, so a budget guessed from
+			// the effort must leave room for the answer.
+			maxOut := resolveMaxOutputTokens(req, opts)
+			budget = min(effortToBudget(effort), max(maxOut/2, maxOut-4096))
 		}
-		if budget <= 0 {
+		if budget == 0 {
 			return nil
 		}
-		return &GeminiThinkingConfig{
-			IncludeThoughts: true,
-			ThinkingBudget:  budget,
-			ThinkingLevel:   "",
+		if budget > 0 {
+			budget = clampGeminiBudget(name, budget)
 		}
+		return &GeminiThinkingConfig{IncludeThoughts: true, ThinkingBudget: budget}
 	default:
 		return nil
 	}
 }
 
+// clampGeminiBudget keeps a budget inside the documented 2.5 ranges.
+func clampGeminiBudget(name string, budget int) int {
+	switch {
+	case strings.HasPrefix(name, "gemini-2.5-pro"):
+		return min(max(budget, 128), 32768)
+	case strings.HasPrefix(name, "gemini-2.5-flash-lite"):
+		return min(max(budget, 512), 24576)
+	case strings.HasPrefix(name, "gemini-2.5-flash"):
+		return min(budget, 24576)
+	}
+	return budget
+}
+
 // disabledGeminiThinking expresses "off" upstream; omitting thinkingConfig
 // would leave the model's default thinking on. Level models cannot disable
-// thinking, so they get their lowest level. Budget models get a zero budget only
-// when they declare "off", because some reject it.
-func disabledGeminiThinking(mode string, efforts []string) *GeminiThinkingConfig {
-	declares := func(level string) bool {
-		return slices.ContainsFunc(efforts, func(e string) bool { return strings.EqualFold(strings.TrimSpace(e), level) })
-	}
+// thinking, so they get their lowest level. Other budget models get a zero
+// budget only when asked for or declared, because some reject it.
+func disabledGeminiThinking(mode string, model config.ModelConfig, clientAsked bool) *GeminiThinkingConfig {
+	name := geminiModelName(model.ID)
 	switch mode {
-	case "gemini-level", "anthropic-adaptive":
-		level := "minimal"
-		if !declares(level) {
-			level = clampEffort("low", filterGeminiThinkingLevels(efforts))
-		}
-		return &GeminiThinkingConfig{ThinkingLevel: level}
+	case "gemini-level":
+		return &GeminiThinkingConfig{ThinkingLevel: clampEffort("minimal", geminiThinkingLevels(model))}
 	case "enabled":
-		if declares("off") {
+		if strings.HasPrefix(name, "gemini-2.5-pro") {
+			return &GeminiThinkingConfig{ThinkingBudget: 128} // cannot be disabled
+		}
+		declaresOff := slices.ContainsFunc(model.Thinking.Efforts, func(e string) bool { return strings.EqualFold(strings.TrimSpace(e), "off") })
+		if clientAsked || declaresOff || strings.HasPrefix(name, "gemini-2.5-flash") {
 			return &GeminiThinkingConfig{ZeroBudget: true}
 		}
 	}
 	return nil
 }
 
-func filterGeminiThinkingLevels(efforts []string) []string {
+// geminiThinkingLevels is the user's declared ladder, else the documented one
+// for the model, else the levels every level model accepts.
+func geminiThinkingLevels(model config.ModelConfig) []string {
 	var out []string
-	seen := map[string]bool{}
-	for _, e := range efforts {
-		norm := strings.ToLower(strings.TrimSpace(e))
-		switch norm {
+	for _, e := range model.Thinking.Efforts {
+		switch norm := strings.ToLower(strings.TrimSpace(e)); norm {
 		case "minimal", "low", "medium", "high", "xhigh":
-			if !seen[norm] {
-				seen[norm] = true
+			if !slices.Contains(out, norm) {
 				out = append(out, norm)
 			}
 		}
 	}
-	if len(out) == 0 {
-		return geminiSupportedThinkingLevels
+	if len(out) > 0 {
+		return out
 	}
-	return out
+	name := geminiModelName(model.ID)
+	for _, known := range geminiModelLevels {
+		if strings.HasPrefix(name, known.prefix) {
+			return known.levels
+		}
+	}
+	return []string{"low", "medium", "high"}
+}
+
+// repairParts fixes what stripping foreign signatures leaves behind: an emptied
+// part keeps a data field, and the first functionCall of a model turn gets the
+// placeholder Google requires there.
+func repairParts(role string, parts []GeminiPart) {
+	firstCall := !strings.EqualFold(role, "user")
+	for i := range parts {
+		p := &parts[i]
+		if p.Text == "" && p.InlineData == nil && p.FileData == nil && p.FunctionCall == nil && p.FunctionResponse == nil && len(p.Extra) == 0 {
+			p.EmptyText = true
+		}
+		if p.FunctionCall != nil && firstCall {
+			firstCall = false
+			if p.ThoughtSignature == "" {
+				p.ThoughtSignature = PlaceholderThoughtSignature
+			}
+		}
+	}
 }
 
 func cloneGeminiPart(p GeminiPart) GeminiPart {
 	out := p
 	if out.ThoughtSignature != "" && (IsBYOMSyntheticThoughtSignature(out.ThoughtSignature) || IsPlaceholderThoughtSignature(out.ThoughtSignature)) {
-		// Google rejects a signed-history functionCall without a signature, so
-		// foreign ones become its skip-validation placeholder there.
-		if p.FunctionCall != nil {
-			out.ThoughtSignature = PlaceholderThoughtSignature
-		} else {
-			out.ThoughtSignature = ""
-		}
+		out.ThoughtSignature = ""
 	}
 	if p.InlineData != nil {
 		d := *p.InlineData
+		d.MimeType = geminiAudioMIME(d.MimeType)
 		out.InlineData = &d
 	}
 	if p.FileData != nil {
 		f := *p.FileData
+		f.MimeType = geminiAudioMIME(f.MimeType)
 		out.FileData = &f
 	}
 	if p.FunctionCall != nil {
-		fc := &GeminiFunctionCall{
-			ID:   p.FunctionCall.ID,
-			Name: p.FunctionCall.Name,
-			Args: cloneAnyMap(p.FunctionCall.Args),
-		}
-		out.FunctionCall = fc
+		fc := *p.FunctionCall
+		fc.Args = cloneAnyMap(fc.Args)
+		out.FunctionCall = &fc
 	}
 	if p.FunctionResponse != nil {
-		fr := &GeminiFunctionResponse{
-			ID:       p.FunctionResponse.ID,
-			Name:     p.FunctionResponse.Name,
-			Response: cloneAnyMap(p.FunctionResponse.Response),
-		}
-		if len(p.FunctionResponse.Parts) > 0 {
+		fr := *p.FunctionResponse
+		fr.Response = cloneAnyMap(fr.Response)
+		if len(fr.Parts) > 0 {
 			fr.Parts = make([]GeminiPart, len(p.FunctionResponse.Parts))
 			for i, np := range p.FunctionResponse.Parts {
 				fr.Parts[i] = cloneGeminiPart(np)
 			}
 		}
-		out.FunctionResponse = fr
+		out.FunctionResponse = &fr
 	}
 	return out
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func cloneAnyMap(in map[string]any) map[string]any {
@@ -401,7 +467,11 @@ func GeminiNativeUnaryToGemini(raw []byte, modelLabel string) (*GeminiResponse, 
 		return nil, UsageSnapshot{}, err
 	}
 	var resp GeminiResponse
-	if err := json.Unmarshal(trimmed, &resp); err != nil {
+	err := json.Unmarshal(trimmed, &resp)
+	if err == nil {
+		err = CaptureNativeFields(trimmed, &resp)
+	}
+	if err != nil {
 		return nil, UsageSnapshot{}, fmt.Errorf("%w: %w", ErrGeminiMalformedResponse, err)
 	}
 	if !hasGeminiResponseContent(&resp) {
@@ -438,14 +508,15 @@ func StreamGeminiNativeToGemini(r io.Reader, w io.Writer, flusher http.Flusher, 
 // emitChunk for each valid GenerateContentResponse event.
 func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*GeminiResponse) error) (UsageSnapshot, error) {
 	var usage UsageSnapshot
-	sawValidEvent := false
+	sawValidEvent, finished := false, false
 	var lastMalformed string
 	var truncated string // broken JSON with no valid event after it
 	var nonSSEBuf bytes.Buffer
 	const maxNonSSEBytes = 8192
 
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	// Inline images arrive as one line; match the unary response limit.
+	scanner.Buffer(make([]byte, 64*1024), 32<<20)
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -472,7 +543,7 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 			return usage, err
 		}
 		var chunk GeminiResponse
-		if err := json.Unmarshal(raw, &chunk); err != nil || !hasGeminiResponseContent(&chunk) {
+		if err := json.Unmarshal(raw, &chunk); err != nil || !hasGeminiResponseContent(&chunk) || CaptureNativeFields(raw, &chunk) != nil {
 			lastMalformed = payload
 			// Non-JSON keepalives and content-less objects are tolerated; a cut-off
 			// JSON document means part of the response was lost.
@@ -487,6 +558,9 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 			chunk.ModelVersion = modelLabel
 		}
 		extractGeminiNativeUsage(&chunk, &usage)
+		// A blocked prompt is complete without any candidate.
+		finished = finished || bytes.Contains(chunk.PromptFeedback, []byte("blockReason")) ||
+			slices.ContainsFunc(chunk.Candidates, func(c GeminiCandidate) bool { return c.FinishReason != "" })
 		if err := emitChunk(&chunk); err != nil {
 			return usage, err
 		}
@@ -507,6 +581,9 @@ func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*Ge
 	}
 	if truncated != "" {
 		return usage, fmt.Errorf("%w: %s", ErrGeminiMalformedStream, truncate(truncated, 200))
+	}
+	if !finished {
+		return usage, ErrGeminiTruncatedStream
 	}
 	return usage, nil
 }
@@ -540,7 +617,8 @@ func extractGeminiNativeUsage(resp *GeminiResponse, usage *UsageSnapshot) {
 		if usage.CacheReadTokens > 0 && usage.InputTokens >= usage.CacheReadTokens {
 			usage.InputTokens -= usage.CacheReadTokens
 		}
-		usage.OutputTokens = um.CandidatesTokenCount
+		// Thinking is billed as output; the other dialects' counts include it.
+		usage.OutputTokens = um.CandidatesTokenCount + um.ThoughtsTokenCount
 		usage.ThoughtTokens = um.ThoughtsTokenCount
 	}
 }
