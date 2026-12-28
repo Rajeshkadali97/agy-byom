@@ -1,0 +1,450 @@
+package protocol
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+var geminiSupportedThinkingLevels = []string{"minimal", "low", "medium", "high", "xhigh"}
+
+// GeminiUpstreamError models an error payload emitted by a native Gemini endpoint
+// (either as a unary JSON error or inside an SSE stream).
+type GeminiUpstreamError struct {
+	Code    int    `json:"code,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Message string `json:"message"`
+}
+
+func (e *GeminiUpstreamError) Error() string {
+	msg := strings.TrimSpace(e.Message)
+	if msg == "" {
+		msg = "unknown upstream error"
+	}
+	if e.Status != "" {
+		return fmt.Sprintf("%s: %s", e.Status, msg)
+	}
+	if e.Code > 0 {
+		return fmt.Sprintf("HTTP %d: %s", e.Code, msg)
+	}
+	return msg
+}
+
+// GeminiToGeminiNative deep-copies and sanitizes a Gemini GenerateContentRequest
+// for forwarding to a native Gemini v1beta upstream without mutating req.
+func GeminiToGeminiNative(req *GeminiRequest, opts TranslateOptions) (*GeminiRequest, error) {
+	if req == nil {
+		return nil, errors.New("empty gemini request")
+	}
+
+	out := &GeminiRequest{
+		CachedContent: req.CachedContent,
+	}
+
+	// Normalize system_instruction -> systemInstruction and append model SystemPrompt.
+	var sysParts []GeminiPart
+	if sys := req.EffectiveSystem(); sys != nil {
+		for _, p := range sys.Parts {
+			sysParts = append(sysParts, cloneGeminiPart(p))
+		}
+	}
+	if prompt := strings.TrimSpace(opts.Model.SystemPrompt); prompt != "" {
+		sysParts = append(sysParts, GeminiPart{Text: prompt})
+	}
+	if len(sysParts) > 0 {
+		role := ""
+		if sys := req.EffectiveSystem(); sys != nil {
+			role = sys.Role
+		}
+		out.SystemInstruction = &GeminiContent{Role: role, Parts: sysParts}
+	}
+
+	// Preserve contents, thought parts, and genuine native signatures while
+	// stripping only foreign BYOM-synthetic or placeholder signatures.
+	if len(req.Contents) > 0 {
+		out.Contents = make([]GeminiContent, len(req.Contents))
+		for i, c := range req.Contents {
+			copied := GeminiContent{Role: c.Role}
+			if len(c.Parts) > 0 {
+				copied.Parts = make([]GeminiPart, len(c.Parts))
+				for j, p := range c.Parts {
+					copied.Parts[j] = cloneGeminiPart(p)
+				}
+			}
+			out.Contents[i] = copied
+		}
+	}
+
+	// Preserve tools & toolConfig while honoring SupportsTools and NONE mode.
+	toolChoiceNone := req.ToolConfig != nil &&
+		req.ToolConfig.FunctionCallingConfig != nil &&
+		strings.EqualFold(strings.TrimSpace(req.ToolConfig.FunctionCallingConfig.Mode), "NONE")
+
+	if opts.Model.SupportsTools && !toolChoiceNone {
+		for _, t := range req.Tools {
+			var decls []GeminiFunctionDeclaration
+			for _, fn := range t.FunctionDeclarations {
+				if strings.TrimSpace(fn.Name) == "" {
+					continue
+				}
+				decls = append(decls, GeminiFunctionDeclaration{
+					Name:        fn.Name,
+					Description: fn.Description,
+					Parameters:  normalizeJSONSchema(fn.EffectiveParameters()),
+				})
+			}
+			if len(decls) > 0 {
+				out.Tools = append(out.Tools, GeminiTool{FunctionDeclarations: decls})
+			}
+		}
+		if len(out.Tools) > 0 && req.ToolConfig != nil && req.ToolConfig.FunctionCallingConfig != nil {
+			fcc := req.ToolConfig.FunctionCallingConfig
+			copiedFCC := &GeminiFunctionCallingConfig{
+				Mode: fcc.Mode,
+			}
+			if len(fcc.AllowedFunctionNames) > 0 {
+				copiedFCC.AllowedFunctionNames = append([]string(nil), fcc.AllowedFunctionNames...)
+			}
+			out.ToolConfig = &GeminiToolConfig{FunctionCallingConfig: copiedFCC}
+		}
+	}
+
+	if len(req.SafetySettings) > 0 {
+		out.SafetySettings = make([]json.RawMessage, len(req.SafetySettings))
+		for i, raw := range req.SafetySettings {
+			out.SafetySettings[i] = append(json.RawMessage(nil), raw...)
+		}
+	}
+
+	gc := &GeminiGenConfig{
+		MaxOutputTokens: resolveMaxOutputTokens(req, opts),
+	}
+	var incomingStops []string
+	if req.GenerationConfig != nil {
+		src := req.GenerationConfig
+		if src.Temperature != nil {
+			v := *src.Temperature
+			gc.Temperature = &v
+		}
+		if src.TopP != nil {
+			v := *src.TopP
+			gc.TopP = &v
+		}
+		if src.TopK != nil {
+			v := *src.TopK
+			gc.TopK = &v
+		}
+		gc.ResponseMimeType = src.ResponseMimeType
+		incomingStops = src.StopSequences
+	}
+	if merged := mergeStopSequences(incomingStops, opts.Model.StopSequences); len(merged) > 0 {
+		gc.StopSequences = merged
+	}
+	gc.ThinkingConfig = buildGeminiNativeThinkingConfig(req, opts)
+	out.GenerationConfig = gc
+
+	return out, nil
+}
+
+func buildGeminiNativeThinkingConfig(req *GeminiRequest, opts TranslateOptions) *GeminiThinkingConfig {
+	if !opts.Model.Reasoning || thinkingOff(opts.Model.Thinking.Mode) {
+		return nil
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(opts.Model.Thinking.Mode))
+	if mode == "" {
+		mode = "gemini-level"
+	}
+
+	effort := strings.ToLower(strings.TrimSpace(opts.EffortOverride))
+	incomingBudget := 0
+	if effort == "" && req != nil && req.GenerationConfig != nil && req.GenerationConfig.ThinkingConfig != nil {
+		tc := req.GenerationConfig.ThinkingConfig
+		effort = strings.ToLower(strings.TrimSpace(tc.ThinkingLevel))
+		if tc.ThinkingBudget > 0 {
+			incomingBudget = tc.ThinkingBudget
+		}
+	}
+	if effort == "" {
+		effort = strings.ToLower(strings.TrimSpace(opts.Model.Thinking.DefaultLevel))
+	}
+	if thinkingOff(effort) {
+		return nil
+	}
+
+	switch mode {
+	case "gemini-level", "anthropic-adaptive":
+		supported := filterGeminiThinkingLevels(opts.Model.Thinking.Efforts)
+		if effort == "" {
+			effort = "high"
+		}
+		return &GeminiThinkingConfig{
+			IncludeThoughts: true,
+			ThinkingLevel:   clampEffort(effort, supported),
+			ThinkingBudget:  0,
+		}
+	case "enabled":
+		budget := incomingBudget
+		if budget <= 0 {
+			budget = opts.Model.Thinking.BudgetTokens
+		}
+		if budget <= 0 && effort != "" {
+			budget = effortToBudget(effort)
+		}
+		if budget <= 0 {
+			return nil
+		}
+		return &GeminiThinkingConfig{
+			IncludeThoughts: true,
+			ThinkingBudget:  budget,
+			ThinkingLevel:   "",
+		}
+	default:
+		return nil
+	}
+}
+
+func filterGeminiThinkingLevels(efforts []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, e := range efforts {
+		norm := strings.ToLower(strings.TrimSpace(e))
+		switch norm {
+		case "minimal", "low", "medium", "high", "xhigh":
+			if !seen[norm] {
+				seen[norm] = true
+				out = append(out, norm)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return geminiSupportedThinkingLevels
+	}
+	return out
+}
+
+func cloneGeminiPart(p GeminiPart) GeminiPart {
+	out := p
+	if out.ThoughtSignature != "" && (IsBYOMSyntheticThoughtSignature(out.ThoughtSignature) || IsPlaceholderThoughtSignature(out.ThoughtSignature)) {
+		out.ThoughtSignature = ""
+	}
+	if p.InlineData != nil {
+		d := *p.InlineData
+		out.InlineData = &d
+	}
+	if p.FileData != nil {
+		f := *p.FileData
+		out.FileData = &f
+	}
+	if p.FunctionCall != nil {
+		fc := &GeminiFunctionCall{
+			ID:   p.FunctionCall.ID,
+			Name: p.FunctionCall.Name,
+			Args: cloneAnyMap(p.FunctionCall.Args),
+		}
+		out.FunctionCall = fc
+	}
+	if p.FunctionResponse != nil {
+		fr := &GeminiFunctionResponse{
+			ID:       p.FunctionResponse.ID,
+			Name:     p.FunctionResponse.Name,
+			Response: cloneAnyMap(p.FunctionResponse.Response),
+		}
+		if len(p.FunctionResponse.Parts) > 0 {
+			fr.Parts = make([]GeminiPart, len(p.FunctionResponse.Parts))
+			for i, np := range p.FunctionResponse.Parts {
+				fr.Parts[i] = cloneGeminiPart(np)
+			}
+		}
+		out.FunctionResponse = fr
+	}
+	return out
+}
+
+func cloneAnyMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneAny(v)
+	}
+	return out
+}
+
+func cloneAny(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(typed)
+	case []any:
+		arr := make([]any, len(typed))
+		for i, elem := range typed {
+			arr[i] = cloneAny(elem)
+		}
+		return arr
+	default:
+		return v
+	}
+}
+
+// GeminiNativeUnaryToGemini parses a unary native Gemini GenerateContentResponse,
+// returning a normalized response and usage snapshot or a typed error on error JSON.
+func GeminiNativeUnaryToGemini(raw []byte, modelLabel string) (*GeminiResponse, UsageSnapshot, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, UsageSnapshot{}, errors.New("empty gemini upstream response")
+	}
+	if err := parseGeminiErrorJSON(trimmed); err != nil {
+		return nil, UsageSnapshot{}, err
+	}
+	var resp GeminiResponse
+	if err := json.Unmarshal(trimmed, &resp); err != nil {
+		return nil, UsageSnapshot{}, fmt.Errorf("decode gemini unary response: %w", err)
+	}
+	if modelLabel != "" {
+		resp.ModelVersion = modelLabel
+	}
+	var usage UsageSnapshot
+	extractGeminiNativeUsage(&resp, &usage)
+	return &resp, usage, nil
+}
+
+// StreamGeminiNativeToGemini streams native Gemini SSE `data: {...}` events
+// directly to w (flushing after each chunk when flusher is non-nil), preserving
+// thought parts, native thoughtSignature values, and finishReason.
+func StreamGeminiNativeToGemini(r io.Reader, w io.Writer, flusher http.Flusher, modelLabel string) (UsageSnapshot, error) {
+	return StreamGeminiNativeChunks(r, modelLabel, func(chunk *GeminiResponse) error {
+		b, err := json.Marshal(chunk)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+			return err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	})
+}
+
+// StreamGeminiNativeChunks parses a native Gemini SSE stream and invokes
+// emitChunk for each valid GenerateContentResponse event.
+func StreamGeminiNativeChunks(r io.Reader, modelLabel string, emitChunk func(*GeminiResponse) error) (UsageSnapshot, error) {
+	var usage UsageSnapshot
+	sawValidEvent := false
+	var lastMalformed string
+	var nonSSEBuf bytes.Buffer
+	const maxNonSSEBytes = 8192
+
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			if !sawValidEvent && line != "" && nonSSEBuf.Len() < maxNonSSEBytes {
+				remain := maxNonSSEBytes - nonSSEBuf.Len()
+				if len(line) > remain {
+					nonSSEBuf.WriteString(line[:remain])
+				} else {
+					nonSSEBuf.WriteString(line)
+					if nonSSEBuf.Len() < maxNonSSEBytes {
+						nonSSEBuf.WriteByte('\n')
+					}
+				}
+			}
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		raw := []byte(payload)
+		if err := parseGeminiErrorJSON(raw); err != nil {
+			return usage, err
+		}
+		var chunk GeminiResponse
+		if err := json.Unmarshal(raw, &chunk); err != nil || !hasGeminiResponseContent(&chunk) {
+			lastMalformed = payload
+			continue
+		}
+		sawValidEvent = true
+		if modelLabel != "" {
+			chunk.ModelVersion = modelLabel
+		}
+		extractGeminiNativeUsage(&chunk, &usage)
+		if err := emitChunk(&chunk); err != nil {
+			return usage, err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return usage, fmt.Errorf("read gemini stream: %w", err)
+	}
+	if !sawValidEvent {
+		if nonSSEBuf.Len() > 0 {
+			if err := parseGeminiErrorJSON(bytes.TrimSpace(nonSSEBuf.Bytes())); err != nil {
+				return usage, err
+			}
+		}
+		if lastMalformed != "" {
+			return usage, fmt.Errorf("malformed gemini SSE stream: %s", truncate(lastMalformed, 200))
+		}
+		return usage, errors.New("empty gemini SSE stream")
+	}
+	return usage, nil
+}
+
+func hasGeminiResponseContent(resp *GeminiResponse) bool {
+	if resp == nil {
+		return false
+	}
+	return len(resp.Candidates) > 0 || resp.UsageMetadata != nil || resp.ResponseID != "" || resp.ModelVersion != ""
+}
+
+func extractGeminiNativeUsage(resp *GeminiResponse, usage *UsageSnapshot) {
+	if resp == nil || usage == nil {
+		return
+	}
+	if resp.ResponseID != "" {
+		usage.ResponseID = resp.ResponseID
+	}
+	if len(resp.Candidates) > 0 && resp.Candidates[0].FinishReason != "" {
+		usage.StopReason = resp.Candidates[0].FinishReason
+	}
+	if resp.UsageMetadata != nil {
+		um := resp.UsageMetadata
+		usage.CacheReadTokens = um.CachedContentTokenCount
+		usage.InputTokens = um.PromptTokenCount
+		if usage.CacheReadTokens > 0 && usage.InputTokens >= usage.CacheReadTokens {
+			usage.InputTokens -= usage.CacheReadTokens
+		}
+		usage.OutputTokens = um.CandidatesTokenCount
+		usage.ThoughtTokens = um.ThoughtsTokenCount
+	}
+}
+
+func parseGeminiErrorJSON(raw []byte) error {
+	var single struct {
+		Error *GeminiUpstreamError `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &single); err == nil && single.Error != nil && (single.Error.Message != "" || single.Error.Status != "" || single.Error.Code != 0) {
+		return single.Error
+	}
+	var list []struct {
+		Error *GeminiUpstreamError `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &list); err == nil {
+		for _, item := range list {
+			if item.Error != nil && (item.Error.Message != "" || item.Error.Status != "" || item.Error.Code != 0) {
+				return item.Error
+			}
+		}
+	}
+	return nil
+}

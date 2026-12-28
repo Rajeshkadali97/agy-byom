@@ -1406,6 +1406,37 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 				}},
 			}}
 		}
+	case "gemini-native":
+		var uerr error
+		endpoint, uerr = buildGeminiNativeURL(provCopy.BaseURL, modelID, false)
+		if uerr != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "providerId": prov.ID, "modelId": modelID, "error": uerr.Error()})
+			return
+		}
+		gReq := &protocol.GeminiRequest{Contents: []protocol.GeminiContent{{
+			Role:  "user",
+			Parts: []protocol.GeminiPart{{Text: "Reply with exactly: OK"}},
+		}}}
+		override := "off"
+		if probeReasoning {
+			override = "low"
+		}
+		nReq, nerr := protocol.GeminiToGeminiNative(gReq, protocol.TranslateOptions{
+			Model: config.ModelConfig{
+				ID:            modelID,
+				Reasoning:     probeReasoning,
+				MaxTokens:     512,
+				DefaultMaxOut: 32,
+				Thinking:      config.ThinkingConfig{Mode: "gemini-level", DefaultLevel: "low"},
+			},
+			EffortOverride: override,
+		})
+		if nerr != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "providerId": prov.ID, "modelId": modelID, "error": nerr.Error()})
+			return
+		}
+		raw, _ := json.Marshal(nReq)
+		_ = json.Unmarshal(raw, &testPayload)
 	default:
 		endpoint = buildAnthropicMessagesURL(provCopy.BaseURL)
 		testPayload = map[string]any{
@@ -1459,38 +1490,59 @@ func (s *Server) handleTestProvider(w http.ResponseWriter, r *http.Request) {
 			CompletionTokens int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
-	if isSIWC && prov.API == "openai-responses" {
-		collected, cerr := protocol.CollectResponsesSSE(bytes.NewReader(respBody))
-		if cerr != nil {
+	var inTok, outTok int
+	if prov.API == "gemini-native" {
+		gResp, usage, perr := protocol.GeminiNativeUnaryToGemini(respBody, modelID)
+		if perr != nil {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":         false,
 				"providerId": prov.ID,
 				"modelId":    modelID,
 				"statusCode": statusCode,
 				"latencyMs":  latencyMs,
-				"error":      cerr.Error(),
+				"error":      perr.Error(),
 			})
 			return
 		}
-		if collected != nil {
-			parsed.ID = collected.ID
-			parsed.ServiceTier = collected.ServiceTier
-			parsed.Model = collected.Model
-			if collected.Usage != nil {
-				parsed.Usage.InputTokens = collected.Usage.InputTokens
-				parsed.Usage.OutputTokens = collected.Usage.OutputTokens
-			}
+		if gResp != nil {
+			parsed.ID = gResp.ResponseID
 		}
+		inTok = usage.InputTokens + usage.CacheReadTokens
+		outTok = usage.OutputTokens
 	} else {
-		_ = json.Unmarshal(respBody, &parsed)
-	}
-	inTok := parsed.Usage.InputTokens
-	if inTok == 0 {
-		inTok = parsed.Usage.PromptTokens
-	}
-	outTok := parsed.Usage.OutputTokens
-	if outTok == 0 {
-		outTok = parsed.Usage.CompletionTokens
+		if isSIWC && prov.API == "openai-responses" {
+			collected, cerr := protocol.CollectResponsesSSE(bytes.NewReader(respBody))
+			if cerr != nil {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":         false,
+					"providerId": prov.ID,
+					"modelId":    modelID,
+					"statusCode": statusCode,
+					"latencyMs":  latencyMs,
+					"error":      cerr.Error(),
+				})
+				return
+			}
+			if collected != nil {
+				parsed.ID = collected.ID
+				parsed.ServiceTier = collected.ServiceTier
+				parsed.Model = collected.Model
+				if collected.Usage != nil {
+					parsed.Usage.InputTokens = collected.Usage.InputTokens
+					parsed.Usage.OutputTokens = collected.Usage.OutputTokens
+				}
+			}
+		} else {
+			_ = json.Unmarshal(respBody, &parsed)
+		}
+		inTok = parsed.Usage.InputTokens
+		if inTok == 0 {
+			inTok = parsed.Usage.PromptTokens
+		}
+		outTok = parsed.Usage.OutputTokens
+		if outTok == 0 {
+			outTok = parsed.Usage.CompletionTokens
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1633,6 +1685,20 @@ func (s *Server) handleTestTools(w http.ResponseWriter, r *http.Request) {
 		rReq.ServiceTier = chatGPTTier(prov, modelID)
 		raw, _ := json.Marshal(rReq)
 		_ = json.Unmarshal(raw, &payloadMap)
+	case "gemini-native":
+		var uerr error
+		endpoint, uerr = buildGeminiNativeURL(provCopy.BaseURL, modelID, false)
+		if uerr != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": uerr.Error()})
+			return
+		}
+		nReq, err := protocol.GeminiToGeminiNative(gReq, tOpts)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		raw, _ := json.Marshal(nReq)
+		_ = json.Unmarshal(raw, &payloadMap)
 	default:
 		endpoint = buildAnthropicMessagesURL(provCopy.BaseURL)
 		tOpts.OfficialAnthropic = isOfficialAnthropicBase(provCopy.BaseURL)
@@ -1689,6 +1755,8 @@ func (s *Server) handleTestTools(w http.ResponseWriter, r *http.Request) {
 				gResp, _, parseErr = protocol.ResponsesUnaryToGemini(&rResp, modelID, isSIWC || isOfficialOpenAIBase(provCopy.BaseURL))
 			}
 		}
+	case "gemini-native":
+		gResp, _, parseErr = protocol.GeminiNativeUnaryToGemini(respBody, modelID)
 	default:
 		var aResp protocol.AnthropicResponse
 		if parseErr = json.Unmarshal(respBody, &aResp); parseErr == nil {

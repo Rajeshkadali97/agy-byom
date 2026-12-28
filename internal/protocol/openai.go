@@ -454,12 +454,14 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 
 	out.Messages = sanitizeOpenAIMessages(out.Messages)
 
+	var incomingStops []string
 	if req.GenerationConfig != nil {
 		out.Temperature = req.GenerationConfig.Temperature
 		out.TopP = req.GenerationConfig.TopP
-		if len(req.GenerationConfig.StopSequences) > 0 {
-			out.Stop = req.GenerationConfig.StopSequences
-		}
+		incomingStops = req.GenerationConfig.StopSequences
+	}
+	if merged := mergeStopSequences(incomingStops, opts.Model.StopSequences); len(merged) > 0 {
+		out.Stop = merged
 	}
 
 	if opts.Model.Reasoning && !thinkingOff(opts.Model.Thinking.Mode) {

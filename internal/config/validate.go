@@ -14,6 +14,7 @@ var allowedAPITypes = map[string]bool{
 	"anthropic-messages": true,
 	"openai-compatible":  true,
 	"openai-responses":   true,
+	"gemini-native":      true,
 	"kiro":               true, // Kiro subscription (CodeWhisperer) via kiro-cli/IDE sign-in or ksk_ key
 }
 
@@ -166,6 +167,7 @@ func validateConfig(cfg *Config, strictSubagentEfforts bool) error {
 			if m.DefaultMaxOut > m.MaxTokens {
 				m.DefaultMaxOut = m.MaxTokens
 			}
+			m.Thinking.Mode = strings.ToLower(strings.TrimSpace(m.Thinking.Mode))
 		}
 	}
 
