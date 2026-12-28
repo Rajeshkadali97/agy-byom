@@ -76,6 +76,8 @@ Downloads the release for your OS, **verifies its SHA-256**, sets up the backgro
 
 [Privacy policy](PRIVACY.md) · [Code signing policy](docs/CODE_SIGNING.md)
 
+Windows releases are not signed yet; SignPath is reviewing our setup. Once signing is active: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
 ## What it does
 
 **agy-byom is an independent Antigravity plugin backed by a local gateway for the App, IDE and CLI.** Connect local models or your own provider accounts, including ChatGPT, Kiro, Anthropic and OpenAI-compatible endpoints. The gateway changes endpoint settings and model listings without patching Google binaries. It listens on `127.0.0.1:24180` by default and forwards requests to the selected services.
