@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/base64"
 	"encoding/binary"
+	"math"
 	"strings"
 	"testing"
 
@@ -146,5 +147,35 @@ func TestGeminiToOpenAIInlineAudioAndAnthropicAudioNotice(t *testing.T) {
 	sig := ExtractRequestSignals(req)
 	if !sig.HasAudio {
 		t.Fatalf("expected ExtractRequestSignals to detect audio: %+v", sig)
+	}
+}
+
+func TestExtractRequestSignalsMP4Tracks(t *testing.T) {
+	for _, tc := range []struct {
+		name, data        string
+		wantAV, wantVideo bool
+	}{
+		{"sound track", syntheticMP4("soun"), true, false},
+		{"silent", syntheticMP4("vide"), false, true},
+		{"unreadable", "!!!", false, true},
+	} {
+		part := GeminiPart{InlineData: &GeminiInlineData{MimeType: "video/mp4", Data: tc.data}}
+		for _, p := range []GeminiPart{part, {FunctionResponse: &GeminiFunctionResponse{Parts: []GeminiPart{part}}}} {
+			sig := ExtractRequestSignals(&GeminiRequest{Contents: []GeminiContent{{Role: "user", Parts: []GeminiPart{p}}}})
+			if sig.HasAudioMP4 != tc.wantAV || sig.HasVideo != tc.wantVideo || sig.HasAudio {
+				t.Fatalf("%s: got av=%v video=%v audio=%v", tc.name, sig.HasAudioMP4, sig.HasVideo, sig.HasAudio)
+			}
+		}
+	}
+}
+
+func TestMP4HasAudioTrackOverflowingExtendedSize(t *testing.T) {
+	huge := make([]byte, 16)
+	binary.BigEndian.PutUint32(huge[0:4], 1)
+	copy(huge[4:8], "moov")
+	binary.BigEndian.PutUint64(huge[8:16], math.MaxInt64)
+	// The preceding box makes off > 0, so off+size wraps negative.
+	if mp4HasAudioTrack(append(mp4Box("ftyp", []byte("isom")), huge...)) {
+		t.Fatal("oversized box must not report an audio track")
 	}
 }

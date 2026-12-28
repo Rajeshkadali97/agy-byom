@@ -314,10 +314,13 @@ func GeminiToResponses(req *GeminiRequest, opts ResponsesOptions) (*ResponsesReq
 				}
 			case p.InlineData != nil && isMimePrefix(p.InlineData.MimeType, "image/") && opts.Model.SupportsMedia("image"):
 				addImage(ResponsesInputPart{Type: "input_image", ImageURL: fmt.Sprintf("data:%s;base64,%s", p.InlineData.MimeType, p.InlineData.Data), Detail: "auto"})
-			case p.InlineData != nil && opts.CodexBackend && (opts.Model.SupportsMedia("audio") || (isMimePrefix(p.InlineData.MimeType, "video/") && opts.Model.SupportsMedia("video"))) && codexInlineAudioMIME(p.InlineData.MimeType, p.InlineData.Data) != "":
-				audioMIME := codexInlineAudioMIME(p.InlineData.MimeType, p.InlineData.Data)
-				addImage(ResponsesInputPart{Type: "input_audio", AudioURL: fmt.Sprintf("data:%s;base64,%s", audioMIME, strings.TrimSpace(p.InlineData.Data))})
 			case p.InlineData != nil:
+				if opts.CodexBackend && (opts.Model.SupportsMedia("audio") || (isMimePrefix(p.InlineData.MimeType, "video/") && opts.Model.SupportsMedia("video"))) {
+					if audioMIME := codexInlineAudioMIME(p.InlineData.MimeType, p.InlineData.Data); audioMIME != "" {
+						addImage(ResponsesInputPart{Type: "input_audio", AudioURL: fmt.Sprintf("data:%s;base64,%s", audioMIME, strings.TrimSpace(p.InlineData.Data))})
+						return
+					}
+				}
 				addText(fmt.Sprintf("[Attached inline media (%s) — not supported by selected model or transport]", p.InlineData.MimeType))
 			case p.FileData != nil && strings.TrimSpace(p.FileData.FileURI) == "":
 				return

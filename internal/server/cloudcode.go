@@ -1277,9 +1277,24 @@ func byomDefaultThinkingLevelNum(m config.ModelConfig) int {
 	return thinkingLevelNumForSuffix(resolveFlatThinkingSuffix(m, pickDisplayThinkingLevels(m)))
 }
 
+// catalogAudioMIMETypes lists the audio types that reach upstream for an entry:
+// through its own provider dialect, or else through the multimodal reroute target's.
+func catalogAudioMIMETypes(p config.ProviderConfig, m config.ModelConfig, cfg config.Config) []string {
+	if !m.SupportsMedia("audio") {
+		if !cfg.Routing.MultimodalAutoRoute {
+			return nil
+		}
+		target, ok := router.NewModelIndex(cfg).ResolveExplicit(cfg.Routing.MultimodalModel)
+		if !ok || !target.Model.SupportsMedia("audio") {
+			return nil
+		}
+		p = target.Provider
+	}
+	return protocol.AudioInputMIMETypes(p.API, p.AuthType)
+}
+
 func buildCatalogModelEntry(slot string, modelURL string, p config.ProviderConfig, m config.ModelConfig, cfg config.Config, displayName string, thinkingLevel int, checkpointerTemplate map[string]any) map[string]any {
 	supportsImg := m.SupportsMedia("image") || cfg.Routing.MultimodalAutoRoute
-	supportsAud := m.SupportsMedia("audio") || cfg.Routing.MultimodalAutoRoute
 	supportsVid := m.SupportsMedia("video") || cfg.Routing.MultimodalAutoRoute
 
 	mimeTypes := map[string]bool{
@@ -1291,12 +1306,8 @@ func buildCatalogModelEntry(slot string, modelURL string, p config.ProviderConfi
 		mimeTypes["image/webp"] = true
 		mimeTypes["image/gif"] = true
 	}
-	if supportsAud {
-		mimeTypes["audio/wav"] = true
-		mimeTypes["audio/mpeg"] = true
-		mimeTypes["audio/mp4"] = true
-		mimeTypes["audio/ogg"] = true
-		mimeTypes["audio/webm"] = true
+	for _, mime := range catalogAudioMIMETypes(p, m, cfg) {
+		mimeTypes[mime] = true
 	}
 	if supportsVid {
 		mimeTypes["video/mp4"] = true

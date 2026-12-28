@@ -36,6 +36,20 @@ func openAIAudioFormat(mime string) string {
 	}
 }
 
+// AudioInputMIMETypes lists the inline audio types the translator for a
+// provider dialect forwards upstream; every other dialect degrades audio to a
+// text note. chatgpt-oauth is assumed to use a Codex account (the default).
+func AudioInputMIMETypes(api, authType string) []string {
+	switch {
+	case api == "openai-compatible":
+		return []string{"audio/wav", "audio/mpeg"}
+	case api == "openai-responses" && authType == "chatgpt-oauth":
+		return []string{"audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm"}
+	default:
+		return nil
+	}
+}
+
 // codexInlineAudioMIME maps an inline Gemini media part to a Codex input_audio
 // MIME type. Antigravity may tag an MP4 clip as video/mp4 when reading media;
 // allow video/mp4 only when the MP4 container declares an audio track (hdlr=soun)
@@ -82,7 +96,7 @@ func mp4BoxHasSoundHandler(data []byte, depth int) bool {
 		} else if size == 0 {
 			size = int64(len(data) - off)
 		}
-		if size < int64(hdr) || int64(off)+size > int64(len(data)) {
+		if size < int64(hdr) || size > int64(len(data)-off) {
 			return false
 		}
 		body := data[off+hdr : off+int(size)]

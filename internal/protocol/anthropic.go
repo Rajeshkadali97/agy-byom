@@ -144,6 +144,7 @@ type RequestSignals struct {
 	HasImage          bool
 	HasVideo          bool
 	HasAudio          bool
+	HasAudioMP4       bool // inline video/mp4 with a sound track: audio or video capability suffices
 	HasTools          bool
 	IsCompaction      bool
 	SubagentMode      string
@@ -227,7 +228,11 @@ func ExtractRequestSignals(req *GeminiRequest) RequestSignals {
 			}
 		}
 		if p.InlineData != nil {
-			inspectMIME(p.InlineData.MimeType)
+			if codexInlineAudioMIME(p.InlineData.MimeType, p.InlineData.Data) == "audio/mp4" && isMimePrefix(p.InlineData.MimeType, "video/") {
+				sig.HasAudioMP4 = true
+			} else {
+				inspectMIME(p.InlineData.MimeType)
+			}
 		}
 		if p.FileData != nil {
 			inspectMIME(p.FileData.MimeType)
