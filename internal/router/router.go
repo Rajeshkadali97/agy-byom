@@ -223,45 +223,62 @@ func ResolveWithIndex(cfg config.Config, index *ModelIndex, requestedModel strin
 	var fallbacks []ResolvedTarget
 	if cfg.Routing.FallbackEnabled {
 		seen := map[string]bool{primary.Ref: true}
-		for _, ref := range cfg.Routing.FallbackOrder {
+		appendFallback := func(ref string) {
 			if target, ok := lookupTarget(catalog, ref); ok && !seen[target.Ref] {
 				if sig.HasVideo && !target.Model.SupportsMedia("video") {
-					continue
+					return
 				}
 				if sig.HasImage && !target.Model.SupportsMedia("image") {
-					continue
+					return
 				}
 				seen[target.Ref] = true
 				target.Reason = "fallback"
 				fallbacks = append(fallbacks, target)
 			}
 		}
-		// Add any remaining enabled models not already in fallback order
-		for _, p := range cfg.Providers {
-			if !p.Enabled {
-				continue
+
+		poolIsolated := false
+		if pool, inPool := findFallbackPool(cfg, primary.Ref); inPool {
+			for _, ref := range pool.Models {
+				// Full refs only: a bare ID or alias could name another pool's model.
+				if target, ok := lookupTarget(catalog, ref); ok && strings.EqualFold(target.Ref, strings.TrimSpace(ref)) {
+					appendFallback(ref)
+				}
 			}
-			for _, m := range p.Models {
-				if !m.Enabled {
+			poolIsolated = pool.IsIsolated()
+		}
+
+		if !poolIsolated {
+			for _, ref := range cfg.Routing.FallbackOrder {
+				appendFallback(ref)
+			}
+			// Add any remaining enabled models not already in fallback order
+			for _, p := range cfg.Providers {
+				if !p.Enabled {
 					continue
 				}
-				ref := p.ID + "/" + m.ID
-				if seen[ref] {
-					continue
+				for _, m := range p.Models {
+					if !m.Enabled {
+						continue
+					}
+					ref := p.ID + "/" + m.ID
+					if seen[ref] {
+						continue
+					}
+					if sig.HasVideo && !m.SupportsMedia("video") {
+						continue
+					}
+					if sig.HasImage && !m.SupportsMedia("image") {
+						continue
+					}
+					seen[ref] = true
+					fallbacks = append(fallbacks, ResolvedTarget{
+						Provider: p,
+						Model:    m,
+						Ref:      ref,
+						Reason:   "fallback",
+					})
 				}
-				if sig.HasVideo && !m.SupportsMedia("video") {
-					continue
-				}
-				if sig.HasImage && !m.SupportsMedia("image") {
-					continue
-				}
-				seen[ref] = true
-				fallbacks = append(fallbacks, ResolvedTarget{
-					Provider: p,
-					Model:    m,
-					Ref:      ref,
-					Reason:   "fallback",
-				})
 			}
 		}
 	}
@@ -602,4 +619,18 @@ func isBackgroundUtilityRequest(reqModel string, sig protocol.RequestSignals) bo
 		}
 	}
 	return false
+}
+
+// findFallbackPool returns the pool listing primaryRef. Pool members match only
+// as full provider/model refs, never by bare model ID or alias, so
+// ValidateConfig's one-pool-per-ref rule also holds for resolved targets.
+func findFallbackPool(cfg config.Config, primaryRef string) (config.FallbackPoolConfig, bool) {
+	for _, pool := range cfg.Routing.FallbackPools {
+		for _, ref := range pool.Models {
+			if strings.EqualFold(strings.TrimSpace(ref), primaryRef) {
+				return pool, true
+			}
+		}
+	}
+	return config.FallbackPoolConfig{}, false
 }

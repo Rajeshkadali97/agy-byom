@@ -84,6 +84,22 @@ key 错误、已过期，或者没有该模型的访问权限。`agy-byom doctor
 
 默认情况下，网关只在网络错误、`5xx`、`408`、`429` 和上下文溢出时触发 fallback。可以用 `agy-byom settings --fallback-on-statuses 402,403` 添加更多状态码（接受具体状态码、`4xx`、`5xx` 或 `any`；请求级的 400 类错误仍按上文所述受次数限制）。
 
+### 让故障转移限制在一组密钥或模型内（回退池）
+
+默认情况下，所有模型共用 `routing.fallbackOrder`，之后是其余已启用的模型。要把某一组单独隔开，请在 `config.json` 的 `routing.fallbackPools` 中添加，或在 **BYOM Studio → More → Routing → Fallback pools** 中设置：
+
+```json
+"fallbackPools": {
+  "carbon": { "models": ["paid-1/gemini-4-carbon", "paid-2/gemini-4-carbon"] }
+}
+```
+
+- 仅当 `routing.fallbackEnabled` 开启时才会回退。
+- 每一项都写成 `provider/model-id`。单独的模型 ID 和别名会被忽略，`agy-byom doctor` 会报告它们。
+- 一个模型只能属于一个池。
+- 除非设置 `"isolated": false`，否则池是隔离的：当请求的主模型在池内时，只尝试池内成员。设为 `false` 时，先尝试池内成员，再按全局顺序继续。
+- 隔离只作用于回退。路由规则（tier、subagent、多模态改道）仍然决定主模型，再由主模型决定使用哪个池。
+
 ### 我在公司代理后面
 
 设置 `agy-byom settings --proxy-url http://proxy.example.net:8080`。回环地址始终直连，会遵循 `NO_PROXY`，未设置 URL 时则使用 `HTTP_PROXY`/`HTTPS_PROXY`。详情：[出站代理（可选）](../README.zh-CN.md#出站代理可选)。
