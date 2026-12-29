@@ -114,7 +114,7 @@ type ModelConfig struct {
 	Name              string              `json:"name"`  // Human-readable name
 	Enabled           bool                `json:"enabled"`
 	Hidden            bool                `json:"hidden,omitempty"` // Keep routable (fallbackOrder/tierMap/subagentRoutes) but omit from the Antigravity catalog and settings.json
-	Inputs            []string            `json:"inputs"`           // ["text"], ["text","image","video"]
+	Inputs            []string            `json:"inputs"`           // ["text"], ["text","image","audio","video"]
 	Reasoning         bool                `json:"reasoning"`
 	Thinking          ThinkingConfig      `json:"thinking"`
 	ContextWindow     int                 `json:"contextWindow"`
@@ -158,6 +158,15 @@ type SubagentRouteConfig struct {
 	Effort string `json:"effort,omitempty"`
 }
 
+type FallbackPoolConfig struct {
+	Models   []string `json:"models"`
+	Isolated *bool    `json:"isolated,omitempty"` // Default true: keep failover strictly inside this pool
+}
+
+func (p FallbackPoolConfig) IsIsolated() bool {
+	return p.Isolated == nil || *p.Isolated
+}
+
 type RoutingConfig struct {
 	DefaultModel           string                         `json:"defaultModel"` // "provider/model" or alias
 	TierMap                map[string]string              `json:"tierMap"`      // flash, flash_lite, pro -> "provider/model"
@@ -171,6 +180,7 @@ type RoutingConfig struct {
 	MultimodalModel        string                         `json:"multimodalModel"`     // e.g., "qwen/qwen4-max"
 	FallbackEnabled        bool                           `json:"fallbackEnabled"`
 	FallbackOrder          []string                       `json:"fallbackOrder"`                // Ordered list of "provider/model"
+	FallbackPools          map[string]FallbackPoolConfig  `json:"fallbackPools,omitempty"`      // Named failover pools ("pool": {"models": [...], "isolated": true})
 	FallbackOnStatuses     []string                       `json:"fallbackOnStatuses,omitempty"` // Extra upstream statuses that continue to the next fallback: "400".."599", "4xx", "5xx", "any". Empty keeps transport errors, 5xx, 429, 408 and context-budget overflow
 	PromptCacheControl     bool                           `json:"promptCacheControl"`           // Inject Anthropic ephemeral cache_control breakpoints
 }
@@ -302,7 +312,7 @@ func AutoConfigureSmartRouting(cfg *Config) {
 			allRefs = append(allRefs, ref)
 			lower := strings.ToLower(m.ID + " " + m.Name)
 
-			if m.SupportsMedia("image") || m.SupportsMedia("video") {
+			if m.SupportsMedia("image") || m.SupportsMedia("audio") || m.SupportsMedia("video") {
 				if multiRef == "" {
 					multiRef = ref
 				}

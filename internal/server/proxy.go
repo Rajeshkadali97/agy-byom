@@ -26,6 +26,11 @@ import (
 
 const anthropicVersion = "2023-06-01"
 
+// geminiMaxRequestBytes bounds buffered JSON decoding on the /v1beta/models
+// Gemini proxy route. Oversized bodies are rejected with 413 instead of being
+// silently truncated into invalid JSON.
+var geminiMaxRequestBytes int64 = 256 << 20
+
 func (s *Server) handleGeminiProxy(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 
@@ -46,10 +51,14 @@ func (s *Server) handleGeminiProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Read bounded body (32MB max for multimodal image/video uploads)
-	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	// Read bounded body without silently truncating oversized payloads.
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, geminiMaxRequestBytes+1))
 	if err != nil {
 		writeGeminiError(w, http.StatusBadRequest, "failed to read request body")
+		return
+	}
+	if int64(len(rawBody)) > geminiMaxRequestBytes {
+		writeGeminiError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes limit; run /compact or remove large attachments, then retry", geminiMaxRequestBytes))
 		return
 	}
 
@@ -1512,7 +1521,7 @@ func (s *Server) handleGeminiUpstreamPassthrough(w http.ResponseWriter, r *http.
 func writeGeminiError(w http.ResponseWriter, code int, msg string) {
 	status := "INTERNAL"
 	switch code {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 		status = "INVALID_ARGUMENT"
 	case http.StatusUnauthorized, http.StatusForbidden:
 		status = "PERMISSION_DENIED"

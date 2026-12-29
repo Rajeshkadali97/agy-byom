@@ -43,9 +43,15 @@ type OpenAIMessage struct {
 }
 
 type OpenAIContentPart struct {
-	Type     string          `json:"type"`
-	Text     string          `json:"text,omitempty"`
-	ImageURL *OpenAIImageURL `json:"image_url,omitempty"`
+	Type       string            `json:"type"`
+	Text       string            `json:"text,omitempty"`
+	ImageURL   *OpenAIImageURL   `json:"image_url,omitempty"`
+	InputAudio *OpenAIInputAudio `json:"input_audio,omitempty"`
+}
+
+type OpenAIInputAudio struct {
+	Data   string `json:"data"`
+	Format string `json:"format"`
 }
 
 type OpenAIImageURL struct {
@@ -315,6 +321,8 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 				}
 			case p.InlineData != nil && isMimePrefix(p.InlineData.MimeType, "image/") && opts.Model.SupportsMedia("image"):
 				addImage(OpenAIContentPart{Type: "image_url", ImageURL: &OpenAIImageURL{URL: fmt.Sprintf("data:%s;base64,%s", p.InlineData.MimeType, p.InlineData.Data)}})
+			case p.InlineData != nil && opts.Model.SupportsMedia("audio") && openAIAudioFormat(p.InlineData.MimeType) != "":
+				addImage(OpenAIContentPart{Type: "input_audio", InputAudio: &OpenAIInputAudio{Data: strings.TrimSpace(p.InlineData.Data), Format: openAIAudioFormat(p.InlineData.MimeType)}})
 			case p.InlineData != nil:
 				addText(fmt.Sprintf("[Attached inline media (%s) — not supported by selected model or transport]", p.InlineData.MimeType))
 			case p.FileData != nil && strings.TrimSpace(p.FileData.FileURI) == "":
@@ -472,6 +480,8 @@ func GeminiToOpenAI(req *GeminiRequest, opts TranslateOptions) (*OpenAIRequest, 
 		}
 		if effort != "" && !thinkingOff(effort) {
 			out.ReasoningEffort = mapOpenAIEffort(effort, opts.Model.Thinking.Efforts)
+		} else if thinkingOff(effort) && declaresOff(opts.Model) {
+			out.ReasoningEffort = "none"
 		}
 	}
 
