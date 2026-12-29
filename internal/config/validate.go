@@ -15,6 +15,7 @@ var allowedAPITypes = map[string]bool{
 	"anthropic-messages": true,
 	"openai-compatible":  true,
 	"openai-responses":   true,
+	"gemini-native":      true,
 	"kiro":               true, // Kiro subscription (CodeWhisperer) via kiro-cli/IDE sign-in or ksk_ key
 }
 
@@ -67,6 +68,7 @@ func validateConfig(cfg *Config, strictSubagentEfforts bool) error {
 		if !allowedAPITypes[p.API] {
 			return fmt.Errorf("provider %q: unsupported api type %q", p.ID, p.API)
 		}
+		NormalizeGeminiNative(p)
 		if p.AuthType == "siwc" {
 			p.AuthType = "chatgpt-oauth"
 		}
@@ -167,6 +169,7 @@ func validateConfig(cfg *Config, strictSubagentEfforts bool) error {
 			if m.DefaultMaxOut > m.MaxTokens {
 				m.DefaultMaxOut = m.MaxTokens
 			}
+			m.Thinking.Mode = strings.ToLower(strings.TrimSpace(m.Thinking.Mode))
 		}
 	}
 
@@ -566,4 +569,25 @@ func normalizeFallbackPools(in map[string]FallbackPoolConfig) (map[string]Fallba
 		}
 	}
 	return out, nil
+}
+
+// NormalizeGeminiNative repairs what is left over when the Google preset
+// (OpenAI-compatible URL, bearer auth) is switched to the native dialect. On
+// Google's host only OAuth access tokens go in the Authorization header; API
+// keys need x-goog-api-key.
+func NormalizeGeminiNative(p *ProviderConfig) {
+	if p.API != "gemini-native" {
+		return
+	}
+	u, err := url.Parse(strings.TrimSpace(p.BaseURL))
+	if err != nil || !strings.EqualFold(u.Hostname(), "generativelanguage.googleapis.com") {
+		return
+	}
+	if path, found := strings.CutSuffix(strings.TrimRight(u.Path, "/"), "/openai"); found {
+		u.Path = path
+		p.BaseURL = u.String()
+	}
+	if p.AuthType == "" || p.AuthType == "bearer" && !strings.HasPrefix(p.APIKey.Expose(), "ya29.") {
+		p.AuthType = "apiKey"
+	}
 }

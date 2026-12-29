@@ -47,7 +47,7 @@ type ProviderConfig struct {
 	ID            string            `json:"id"`
 	Name          string            `json:"name"`
 	Enabled       bool              `json:"enabled"`
-	API           string            `json:"api"`     // "anthropic-messages", "openai-compatible", or "openai-responses"
+	API           string            `json:"api"`     // "anthropic-messages", "openai-compatible", "openai-responses", "gemini-native", or "kiro"
 	BaseURL       string            `json:"baseUrl"` // e.g., https://api.example.com
 	AuthType      string            `json:"auth"`    // "apiKey", "bearer", "none", or "chatgpt-oauth"
 	APIKey        SecretString      `json:"apiKey"`  // Redacted on standard MarshalJSON
@@ -77,8 +77,26 @@ func (p ProviderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// GeminiModelThinks guesses from its ID whether Google's model listing would
+// mark a model "thinking", for models added without a listing. Keep in step with
+// geminiModelThinks in the Studio.
+func GeminiModelThinks(id string) bool {
+	name := strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+	for _, part := range []string{"-tts", "transcribe", "embedding"} {
+		if strings.Contains(name, part) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"gemini-1.", "gemini-2.0", "gemini-2.5-flash-image", "gemma-1", "gemma-2", "gemma-3", "lyria-3", "antigravity-"} {
+		if strings.HasPrefix(name, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeAPIType maps common provider API dialect aliases to the canonical
-// values accepted by ValidateConfig ("anthropic-messages", "openai-compatible", or "openai-responses").
+// values accepted by ValidateConfig ("anthropic-messages", "openai-compatible", "openai-responses", "gemini-native", or "kiro").
 func NormalizeAPIType(api string) string {
 	switch strings.ToLower(strings.TrimSpace(api)) {
 	case "", "anthropic", "anthropic-messages":
@@ -87,6 +105,8 @@ func NormalizeAPIType(api string) string {
 		return "openai-compatible"
 	case "openai-responses", "responses":
 		return "openai-responses"
+	case "gemini", "gemini-native", "google-genai", "genai":
+		return "gemini-native"
 	case "kiro", "kiro-subscription", "codewhisperer":
 		return "kiro"
 	default:
@@ -95,7 +115,7 @@ func NormalizeAPIType(api string) string {
 }
 
 type ThinkingConfig struct {
-	Mode         string   `json:"mode"`         // "anthropic-adaptive", "enabled", "off"
+	Mode         string   `json:"mode"`         // "anthropic-adaptive", "gemini-level", "enabled", "off"
 	Efforts      []string `json:"efforts"`      // e.g., ["minimal","low","medium","high","xhigh","max"]
 	DefaultLevel string   `json:"defaultLevel"` // e.g., "high"
 	BudgetTokens int      `json:"budgetTokens,omitempty"`
@@ -127,6 +147,7 @@ type ModelConfig struct {
 	PreserveReasoning bool                `json:"preserveReasoning,omitempty"`
 	CompactionEffort  string              `json:"compactionEffort,omitempty"`
 	SystemPrompt      string              `json:"systemPrompt,omitempty"`
+	StopSequences     []string            `json:"stopSequences,omitempty"`
 	Pricing           *ModelPricingConfig `json:"pricing,omitempty"`
 }
 

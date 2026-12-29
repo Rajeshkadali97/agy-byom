@@ -30,6 +30,15 @@
      - For `chatgpt-oauth` (`auth.openai.com` PKCE + OIDC/JWKS verification), uses `stream: true` and `store: false` for SIWC and Codex, collects SSE for unary clients, omits unsupported `max_output_tokens`, and refreshes tokens automatically with `0600` persistence.
      - Inline audio: the Codex backend receives WAV, MP3, MP4/M4A (including sound-bearing `video/mp4`), Ogg and WebM as `input_audio`. API-key Responses and SIWC, like Anthropic Messages and Kiro, degrade audio to a text note.
 
+#### Native Gemini providers (`gemini-native`)
+The request stays in Gemini wire format (`internal/protocol/gemini_native.go`) and goes to the provider's `generateContent` / `streamGenerateContent`:
+- Genuine thought signatures pass through and foreign ones are removed. The first `functionCall` of each model turn gets the placeholder when it has no signature.
+- Fields the bridge does not model survive both ways: `CaptureNativeFields` records them in each type's `Extra` (only for requests that can reach this dialect). Tool JSON Schema stays in `parametersJsonSchema`.
+- A thinking mode that is unset or `anthropic-adaptive` follows the model ID: `thinkingBudget` for Gemini 2.5, `thinkingLevel` otherwise.
+- Images, video and audio need the matching model input; otherwise they become text notes. Documents pass to any multimodal model. Audio aliases are renamed to the documented Gemini types, which the catalog advertises (WAV, MP3, M4A, AAC, FLAC, Ogg, WebM and others).
+- "Off" effort or a client `thinkingBudget: 0` sends the lowest thinking level (level models cannot disable thinking), `thinkingBudget: 128` on 2.5 Pro, or `0` on 2.5 Flash and on other budget models that declare or ask for it.
+- Empty, truncated or embedded-error responses are typed errors, so fallback can run before any byte reaches the client. A stream that ends without `finishReason` is an error.
+
 ### B. CloudCode & AICode Interception (`internal/server/cloudcode.go`)
 
 - Only three metadata endpoints are augmented so Antigravity displays BYOM models alongside native models without binary patching:

@@ -106,6 +106,18 @@ key 错误、已过期，或者没有该模型的访问权限。`agy-byom doctor
 
 ## 安装、更新与卸载
 
+### 添加 `gemini-native` 服务商后退回旧版本
+
+1.5.13 及更早版本不认识 `gemini-native` 方言，会拒绝整个配置，导致所有服务商都无法加载。降级前请先备份，再编辑 `config.json`（Linux 在 `~/.config/agy-byom/`，macOS 在 `~/Library/Application Support/agy-byom/`，Windows 在 `%AppData%\agy-byom\`）。对每个 `gemini-native` 服务商，要么删除它，要么（Google AI Studio）改为：
+
+```json
+"api": "openai-compatible",
+"auth": "bearer",
+"baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai"
+```
+
+如果已经降级，做同样的修改后重新启动网关即可。
+
 ### `agy-byom: command not found`
 
 把 `~/.local/bin` 加入 `PATH`。macOS 上请看 [TROUBLESHOOTING_MACOS.md 第 2 节](TROUBLESHOOTING_MACOS.md#2-agy-byom-command-not-found-after-installing)。

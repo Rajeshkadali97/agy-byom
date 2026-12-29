@@ -258,7 +258,7 @@ agy-byom detect-local --add --sync
 
 ## 功能亮点
 
-- **支持各种服务商协议：** Anthropic Messages、OpenAI Chat Completions 和 OpenAI Responses，支持 prompt-cache 断点和 thinking。
+- **支持各种服务商协议：** Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和原生 Gemini（`gemini-native`），支持 prompt-cache 断点和 thinking。声明了 `audio` 输入的模型可接收内联音频：Chat Completions（WAV、MP3）、原生 Gemini（WAV、MP3、M4A、AAC、FLAC、Ogg、WebM 等）以及 ChatGPT 登录（另支持 MP4/M4A）。
 - **多账号 ChatGPT 池**（Free、Plus、Pro）：轮换、自动 429 冷却、每个账号的实时配额条。
 - **Kiro 订阅：** 浏览器登录或复用已有会话，实时显示额度用量。
 - **Orchestrator + Executor + `/swarm`：** 把你的模型与原生模型混用；服务端 replay cache 可避免跨模型的 `INVALID_THOUGHT_SIGNATURE` 错误。

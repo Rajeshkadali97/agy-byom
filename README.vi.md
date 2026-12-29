@@ -295,7 +295,7 @@ Gateway không cần lấy thông tin đăng nhập từ kho tài khoản Google
 
 ## Điểm nổi bật
 
-- **Mọi giao thức provider:** Anthropic Messages, OpenAI Chat Completions và OpenAI Responses, có prompt-cache breakpoint và hỗ trợ thinking.
+- **Mọi giao thức provider:** Anthropic Messages, OpenAI Chat Completions, OpenAI Responses và Gemini gốc (`gemini-native`), có prompt-cache breakpoint và hỗ trợ thinking. Audio đính kèm dùng được với model khai báo đầu vào `audio` qua Chat Completions (WAV, MP3), Gemini gốc (WAV, MP3, M4A, AAC, FLAC, Ogg, WebM và các loại khác) và đăng nhập ChatGPT (thêm MP4/M4A).
 - **Nhóm nhiều tài khoản ChatGPT** (Free, Plus, Pro): xoay vòng, tự cooldown khi gặp 429, thanh quota trực tiếp từng tài khoản.
 - **Kiro subscription:** đăng nhập qua trình duyệt hoặc dùng lại phiên có sẵn, xem credit trực tiếp.
 - **Orchestrator + Executor + `/swarm`:** trộn model của bạn với model gốc; bộ nhớ replay phía server tránh lỗi `INVALID_THOUGHT_SIGNATURE` giữa các model.

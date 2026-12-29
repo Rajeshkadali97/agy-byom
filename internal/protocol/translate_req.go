@@ -322,6 +322,7 @@ func GeminiToAnthropic(req *GeminiRequest, opts TranslateOptions) (*AnthropicReq
 	out.Messages = messages
 
 	// 5. Sampling & Thinking / Effort config
+	var incomingStops []string
 	if req.GenerationConfig != nil {
 		gc := req.GenerationConfig
 		if gc.Temperature != nil {
@@ -339,9 +340,10 @@ func GeminiToAnthropic(req *GeminiRequest, opts TranslateOptions) (*AnthropicReq
 		if gc.TopK != nil && *gc.TopK > 0 {
 			out.TopK = gc.TopK
 		}
-		if len(gc.StopSequences) > 0 {
-			out.StopSequences = gc.StopSequences
-		}
+		incomingStops = gc.StopSequences
+	}
+	if merged := mergeStopSequences(incomingStops, opts.Model.StopSequences); len(merged) > 0 {
+		out.StopSequences = merged
 	}
 
 	applyThinkingConfig(out, req, opts)
@@ -497,6 +499,21 @@ func declaresOff(m config.ModelConfig) bool {
 	return slices.ContainsFunc(m.Thinking.Efforts, func(e string) bool { return strings.EqualFold(strings.TrimSpace(e), "off") })
 }
 
+func mergeStopSequences(incoming, configured []string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, list := range [][]string{incoming, configured} {
+		for _, s := range list {
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func thinkingOff(effort string) bool {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	return effort == "off" || effort == "none"
@@ -549,7 +566,7 @@ func applyThinkingConfig(out *AnthropicRequest, req *GeminiRequest, opts Transla
 	}
 
 	switch mode {
-	case "anthropic-adaptive":
+	case "anthropic-adaptive", "gemini-level":
 		efforts := opts.Model.Thinking.Efforts
 		// The picker offers "Off" and "Minimal" to models declaring "off", but
 		// the API has neither as an effort.

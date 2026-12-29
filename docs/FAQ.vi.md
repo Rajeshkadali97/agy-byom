@@ -106,6 +106,18 @@ Mặc định mọi model dùng chung `routing.fallbackOrder`, sau đó đến c
 
 ## Cài đặt, cập nhật và gỡ bỏ
 
+### Quay lại phiên bản cũ sau khi đã thêm provider `gemini-native`
+
+Bản 1.5.13 trở về trước không biết dialect `gemini-native` và từ chối toàn bộ cấu hình, nên không provider nào được nạp. Trước khi hạ cấp, hãy sao lưu rồi sửa `config.json` (`~/.config/agy-byom/` trên Linux, `~/Library/Application Support/agy-byom/` trên macOS, `%AppData%\agy-byom\` trên Windows). Với mỗi provider `gemini-native`, hãy xóa nó, hoặc nếu là Google AI Studio thì đặt:
+
+```json
+"api": "openai-compatible",
+"auth": "bearer",
+"baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai"
+```
+
+Nếu đã hạ cấp rồi, sửa như trên và khởi động lại gateway.
+
 ### `agy-byom: command not found`
 
 Thêm `~/.local/bin` vào `PATH`. Trên macOS: [TROUBLESHOOTING_MACOS.md, mục 2](TROUBLESHOOTING_MACOS.md#2-agy-byom-command-not-found-after-installing).

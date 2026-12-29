@@ -380,7 +380,7 @@ func preferAudio(targets []ResolvedTarget) {
 // audio/mp4.
 func takesAudioMP4(sig protocol.RequestSignals, p config.ProviderConfig, m config.ModelConfig) bool {
 	return !sig.HasAudioMP4 || m.SupportsMedia("video") ||
-		m.SupportsMedia("audio") && slices.Contains(protocol.AudioInputMIMETypes(p.API, p.AuthType), "audio/mp4")
+		m.SupportsMedia("audio") && protocol.ForwardsAudioMP4Video(p.API, p.AuthType)
 }
 
 func findMultimodalTarget(cfg config.Config, catalog map[string]ResolvedTarget, sig protocol.RequestSignals, guard *Guard, allowFallbackSearch bool) (ResolvedTarget, bool) {
