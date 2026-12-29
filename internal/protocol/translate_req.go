@@ -714,7 +714,15 @@ func serializeToolResponse(resp map[string]any) string {
 
 // normalizeJSONSchema converts Gemini uppercase schema types (OBJECT, STRING, ...)
 // and string-encoded integer keywords recursively to standard JSON Schema.
+// Only the root schema synthesizes an empty "properties": {} map when omitted;
+// nested object nodes without "properties" (e.g. call_mcp_tool.Arguments) are
+// free-form maps, and adding "properties": {} causes Codex/OpenAI backends to
+// strip all keys to {}.
 func normalizeJSONSchema(in map[string]any) map[string]any {
+	return normalizeJSONSchemaNode(in, true)
+}
+
+func normalizeJSONSchemaNode(in map[string]any, isRoot bool) map[string]any {
 	if in == nil {
 		return nil
 	}
@@ -739,12 +747,12 @@ func normalizeJSONSchema(in map[string]any) map[string]any {
 		}
 		switch typed := v.(type) {
 		case map[string]any:
-			out[k] = normalizeJSONSchema(typed)
+			out[k] = normalizeJSONSchemaNode(typed, false)
 		case []any:
 			arr := make([]any, len(typed))
 			for i, elem := range typed {
 				if m, ok := elem.(map[string]any); ok {
-					arr[i] = normalizeJSONSchema(m)
+					arr[i] = normalizeJSONSchemaNode(m, false)
 				} else {
 					arr[i] = elem
 				}
@@ -754,9 +762,11 @@ func normalizeJSONSchema(in map[string]any) map[string]any {
 			out[k] = v
 		}
 	}
-	if t, _ := out["type"].(string); t == "object" {
-		if _, hasProps := out["properties"]; !hasProps {
-			out["properties"] = map[string]any{}
+	if isRoot {
+		if t, _ := out["type"].(string); t == "object" {
+			if _, hasProps := out["properties"]; !hasProps {
+				out["properties"] = map[string]any{}
+			}
 		}
 	}
 	return out
