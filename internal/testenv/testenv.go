@@ -32,6 +32,8 @@ func Run(m *testing.M) int {
 		"XDG_CONFIG_HOME":     filepath.Join(home, ".config"),
 		"AGY_BYOM_CONFIG_DIR": "",
 		"ZDOTDIR":             "",
+		"PREFIX":              "", // with ANDROID_ROOT: not Termux
+		"ANDROID_ROOT":        "",
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			fmt.Fprintln(os.Stderr, "testenv:", err)

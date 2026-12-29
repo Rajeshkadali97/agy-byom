@@ -6,6 +6,9 @@ All notable changes to **agy-byom** are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- **Termux (Android)**: an `android-arm64` release binary, picked by `get.sh` and the npm installer. In Termux agy-byom reads DNS servers and CA certificates from `$PREFIX`, and `install` skips the background service instead of failing on a missing `systemctl`. See [docs/TERMUX.md](docs/TERMUX.md) ([#126](https://github.com/minhdevtry/agy-byom/issues/126)).
+
 ## [1.6.0] - 2026-12-29
 
 ### Added

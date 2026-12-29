@@ -28,6 +28,7 @@ import (
 	byomplugin "agy-byom/internal/plugin"
 	"agy-byom/internal/server"
 	"agy-byom/internal/telemetry"
+	"agy-byom/internal/termux"
 	"agy-byom/internal/version"
 )
 
@@ -43,6 +44,7 @@ func printCLIErrorJSON(msg string) {
 }
 
 func main() {
+	termux.Setup()
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(0)
