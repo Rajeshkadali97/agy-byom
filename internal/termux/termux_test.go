@@ -6,19 +6,24 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"agy-byom/internal/testenv"
 )
 
 func TestDetect(t *testing.T) {
+	android := testenv.AndroidRoot(t)
+	sdk := t.TempDir() // a desktop with ANDROID_ROOT pointing at the SDK
 	for _, tc := range []struct {
 		goos, prefix, androidRoot string
 		want                      bool
 	}{
 		{"android", "/p", "", true},
-		{"linux", "/p", "/system", true},
+		{"linux", "/p", android, true},
+		{"linux", "/usr/local", sdk, false},
 		{"linux", "/usr/local", "", false},
-		{"linux", "", "/system", false},
-		{"android", "", "/system", false},
-		{"darwin", "/p", "/system", false},
+		{"linux", "", android, false},
+		{"android", "", android, false},
+		{"darwin", "/p", android, false},
 	} {
 		env := map[string]string{"PREFIX": tc.prefix, "ANDROID_ROOT": tc.androidRoot}
 		if got := detect(tc.goos, func(k string) string { return env[k] }); got != tc.want {

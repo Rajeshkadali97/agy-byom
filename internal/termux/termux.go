@@ -12,15 +12,29 @@ import (
 	"sync/atomic"
 )
 
-// Active reports whether this process runs in Termux. A linux build counts too:
-// it also runs there.
+// Active reports whether this process runs in Termux. A linux build counts too,
+// as it also runs there, but only on a real Android system: desktops with the
+// Android SDK export variables such as ANDROID_ROOT.
 func Active() bool { return detect(runtime.GOOS, os.Getenv) }
 
 func detect(goos string, getenv func(string) string) bool {
 	if getenv("PREFIX") == "" {
 		return false
 	}
-	return goos == "android" || goos == "linux" && getenv("ANDROID_ROOT") != ""
+	return goos == "android" || goos == "linux" && hasAndroidLinker(getenv("ANDROID_ROOT"))
+}
+
+// hasAndroidLinker reports whether root is an Android system directory.
+func hasAndroidLinker(root string) bool {
+	if root == "" {
+		return false
+	}
+	for _, name := range []string{"linker64", "linker"} {
+		if _, err := os.Stat(filepath.Join(root, "bin", name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // CABundle is Termux's CA bundle path, or "" outside Termux.

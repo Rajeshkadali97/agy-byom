@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/minhdevtry/agy-byom/main/get.sh | b
 
 With Node.js (`pkg install nodejs`), `npx -y agy-byom@latest install` works too.
 
-Release binaries exist for arm64 from the first release after v1.6.0. For an older release or another CPU, run `pkg install golang git` first and `get.sh` builds from source. Do not use the `linux` release binaries: the x86-64 one does not start, and the arm64 one has no DNS or CA certificates and may be killed by Android with `bad system call`.
+Release binaries exist for arm64 only, from the first release after v1.6.0. On x86-64, or while the latest release has no Android binary, run `pkg install golang git` first and `get.sh` builds from source. 32-bit devices are not supported, and versions up to v1.6.0 have no Termux support. Do not use the `linux` release binaries: the x86-64 one does not start, and the arm64 one has no DNS or CA certificates and may be killed by Android with `bad system call`.
 
 ## Use
 

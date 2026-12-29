@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"agy-byom/internal/testenv"
 )
 
 func TestTermuxHasNoBackgroundService(t *testing.T) {
@@ -15,7 +17,7 @@ func TestTermuxHasNoBackgroundService(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PREFIX", t.TempDir())
-	t.Setenv("ANDROID_ROOT", "/system")
+	t.Setenv("ANDROID_ROOT", testenv.AndroidRoot(t))
 	old := runServiceCmd
 	t.Cleanup(func() { runServiceCmd = old })
 	runServiceCmd = func(name string, args ...string) ([]byte, error) {
@@ -47,7 +49,7 @@ func TestTermuxCABundleWhenEnvNamesOurOwn(t *testing.T) {
 	}
 	prefix := t.TempDir()
 	t.Setenv("PREFIX", prefix)
-	t.Setenv("ANDROID_ROOT", "/system")
+	t.Setenv("ANDROID_ROOT", testenv.AndroidRoot(t))
 	t.Setenv("SSL_CERT_FILE", "/own/ca-bundle.pem")
 	path := filepath.Join(prefix, "etc", "tls", "cert.pem")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
