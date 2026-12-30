@@ -10,6 +10,19 @@ import (
 
 const sandboxed = "AGY_BYOM_TEST_SANDBOXED"
 
+// AndroidRoot returns a directory that passes for Android's $ANDROID_ROOT.
+func AndroidRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "linker64"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // Run runs a package's tests with every user-profile location inside a
 // temporary directory. Call it from TestMain.
 func Run(m *testing.M) int {
@@ -32,6 +45,8 @@ func Run(m *testing.M) int {
 		"XDG_CONFIG_HOME":     filepath.Join(home, ".config"),
 		"AGY_BYOM_CONFIG_DIR": "",
 		"ZDOTDIR":             "",
+		"PREFIX":              "", // with ANDROID_ROOT: not Termux
+		"ANDROID_ROOT":        "",
 	} {
 		if err := os.Setenv(key, value); err != nil {
 			fmt.Fprintln(os.Stderr, "testenv:", err)

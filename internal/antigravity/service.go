@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agy-byom/internal/config"
+	"agy-byom/internal/termux"
 )
 
 // launchAgentLabel is the LaunchAgent label used by agy-byom.
@@ -116,6 +117,15 @@ var (
 	startHiddenServiceCmd     = startHiddenServiceCmdPlatform
 )
 
+// serviceOS is the OS whose service manager applies. Termux has none, although
+// it may run a linux build.
+func serviceOS() string {
+	if termux.Active() {
+		return "termux"
+	}
+	return runtime.GOOS
+}
+
 // InstallService installs agy-byom as a user-level background daemon for the
 // current OS (Linux systemd --user, macOS LaunchAgent, Windows HKCU Run key).
 func InstallService(binaryPath string) (string, error) {
@@ -131,7 +141,9 @@ func InstallService(binaryPath string) (string, error) {
 		return "", err
 	}
 
-	switch runtime.GOOS {
+	switch serviceOS() {
+	case "termux":
+		return "No background service on Termux (it has no systemd): run `agy-byom serve` in its own session", nil
 	case "linux":
 		return installSystemdUser(absBin)
 	case "darwin":
@@ -148,7 +160,9 @@ func UninstallService() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	switch runtime.GOOS {
+	switch serviceOS() {
+	case "termux":
+		return "No background service on Termux: stop a running `agy-byom serve` yourself", nil
 	case "linux":
 		unitPath := filepath.Join(home, ".config", "systemd", "user", "agy-byom.service")
 		return uninstallSystemdUser(unitPath)
@@ -172,7 +186,7 @@ var startServiceCmd = func(name string, args ...string) error {
 // ServiceInstalled reports whether an agy-byom user-level background service
 // is configured for the current OS.
 func ServiceInstalled() bool {
-	return serviceInstalledForOS(runtime.GOOS)
+	return serviceInstalledForOS(serviceOS())
 }
 
 func serviceInstalledForOS(goos string) bool {
@@ -205,7 +219,7 @@ func serviceInstalledForOS(goos string) bool {
 // RestartService restarts an installed agy-byom user-level background service
 // for the current OS. When no service is installed, it returns (false, nil).
 func RestartService() (bool, error) {
-	return restartServiceForOS(runtime.GOOS)
+	return restartServiceForOS(serviceOS())
 }
 
 func restartServiceForOS(goos string) (bool, error) {

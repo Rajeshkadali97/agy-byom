@@ -16,6 +16,7 @@ import (
 
 	"agy-byom/internal/antigravity"
 	"agy-byom/internal/config"
+	"agy-byom/internal/termux"
 )
 
 // fixStatus is the outcome of one self-heal step.
@@ -297,6 +298,9 @@ func realFixEnv(store *config.Store) fixEnv {
 			return resp.StatusCode == http.StatusOK
 		},
 		RestartGateway: func() error {
+			if termux.Active() {
+				return errors.New("Termux has no service manager: run `agy-byom serve` in its own session")
+			}
 			if antigravity.ServiceInstalled() {
 				if ok, err := antigravity.RestartService(); err != nil {
 					return err

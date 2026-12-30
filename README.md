@@ -56,6 +56,8 @@ npx -y agy-byom@latest install
 curl -fsSL https://raw.githubusercontent.com/minhdevtry/agy-byom/main/get.sh | bash
 ```
 
+**Termux (Android)** runs the gateway only, with no background service. See [docs/TERMUX.md](docs/TERMUX.md).
+
 **Windows** (recommended with Node.js 18+ — use `npx.cmd` so PowerShell does not block `npx.ps1` under `ExecutionPolicy`; works in both PowerShell and Command Prompt; AI agents pass `--no-restart`):
 
 ```powershell
