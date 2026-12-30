@@ -917,6 +917,9 @@
   }
   .picker-chip:hover:not(.added) { border-color: var(--by-primary); background: var(--by-hover); }
   .picker-chip.added { opacity: 0.55; cursor: default; color: var(--by-success); }
+  .model-manager-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .picker-review-row { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border: 1px solid var(--by-line); border-radius: var(--r-sm); }
+  .picker-review-select, .mm-model-select { accent-color: var(--by-primary); }
 
   .acct-row {
     display: flex;
@@ -2115,7 +2118,9 @@ const state = {
   kiroUsageError: '',
   kiroUsageFetchedAt: 0,
   kiroUsageQueued: false,
-  discovered: {},        // provider ID -> { models: [], filter: '' }
+  discovered: {},        // provider ID -> { models: [], filter: '', selected: {} }
+  modelSelection: {},    // provider ID -> selected configured model IDs
+  modelManagerFilter: {}, // provider ID -> 'all' | 'hidden' configured model view
   modelTest: {},         // provider ID::model ID -> { ok, ms, err }
   pricingErrors: {},     // provider ID::model ID -> error string
   feedQF: '',
@@ -3956,6 +3961,11 @@ function renderProviders() {
     ) : '';
     const advSummary = t('provider.adv_summary') + (hdrEntries.length ? ' (' + hdrEntries.length + ')' : '');
     const mCount = (p.models || []).length;
+    const approvedCount = mCount;
+    const hiddenCount = (p.models || []).filter((m) => !!m.hidden).length;
+    const managerFilter = state.modelManagerFilter[pid] || 'all';
+    const managerModels = (p.models || []).map((model, index) => ({ model, index })).filter(({ model }) => managerFilter !== 'hidden' || !!model.hidden);
+    const discoveredCount = (disc?.models || []).filter((m) => !(p.models || []).some((configured) => configured.id === m.id)).length;
 
     return '<div class="prov-card" data-pi="' + pi + '" data-pid="' + esc(pid) + '">' +
       '<div class="prov-head">' +
@@ -3966,7 +3976,7 @@ function renderProviders() {
           '</label>' +
           '<span class="prov-name">' + esc(p.name || p.id) + '</span>' +
           '<span class="mut">' + esc(providerKindLabel(p)) + '</span>' +
-          '<span class="badge b-gray">' + esc(mCount === 1 ? t('catalog.count_one', { count: mCount }) : t('catalog.count_many', { count: mCount })) + '</span>' +
+          '<span class="badge b-gray">' + esc(t('manager.counts', { total: approvedCount + discoveredCount, approved: approvedCount, hidden: hiddenCount, discovered: discoveredCount })) + '</span>' +
         '</div>' +
         '<div class="prov-actions">' +
           '<button type="button" class="ghost-btn sm p-probe" aria-label="' + esc(t('provider.test_aria', { name: p.name || p.id })) + '">' + esc(t('common.test')) + '</button>' +
@@ -4033,7 +4043,18 @@ function renderProviders() {
         '<button type="button" class="btn btn-sm p-fetch-models">' + esc(t('provider.fetch')) + '</button>' +
       '</div>' +
       (disc ? renderModelPicker(p, disc) : '') +
-      '<div class="model-rows">' + (p.models || []).map((m, mi) => renderModelRow(p, m, mi)).join('') + '</div>' +
+      '<div class="model-manager-actions">' +
+        '<button type="button" class="btn btn-sm mm-filter-all" aria-pressed="' + (managerFilter === 'all') + '">' + esc(t('manager.filter_all')) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-filter-hidden" aria-pressed="' + (managerFilter === 'hidden') + '">' + esc(t('manager.filter_hidden', { count: hiddenCount })) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-select-all">' + esc(t('manager.select_all')) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-deselect-all">' + esc(t('manager.deselect_all')) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-enable">' + esc(t('manager.enable')) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-disable">' + esc(t('manager.disable')) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-hide">' + esc(t('manager.hide')) + '</button>' +
+        '<button type="button" class="btn btn-sm mm-unhide">' + esc(t('manager.unhide')) + '</button>' +
+        '<button type="button" class="btn btn-sm danger mm-delete">' + esc(t('manager.delete')) + '</button>' +
+      '</div>' +
+      '<div class="model-rows">' + (managerModels.map(({ model, index }) => renderModelRow(p, model, index)).join('') || '<span class="mut">' + esc(t('manager.no_hidden')) + '</span>') + '</div>' +
     '</div>';
   }).join('');
 
@@ -4043,18 +4064,20 @@ function renderProviders() {
 function renderModelPicker(p, disc) {
   const have = new Set((p.models || []).map((m) => m.id));
   const filter = (disc.filter || '').toLowerCase();
-  const items = (disc.models || []).filter((dm) => !filter || String(dm.id || '').toLowerCase().includes(filter));
+  const candidates = (disc.models || []).filter((dm) => !have.has(dm.id));
+  const items = candidates.filter((dm) => !filter || String(dm.id || '').toLowerCase().includes(filter));
   return '<div class="picker-box">' +
+    '<div class="mut" style="margin-bottom:6px;">' + esc(t('manager.review_heading', { count: candidates.length })) + '</div>' +
     '<div style="display:flex;gap:6px;align-items:center;">' +
       '<input type="text" class="picker-filter" placeholder="' + esc(t('model.picker_filter')) + '" value="' + esc(disc.filter || '') + '" style="flex:1;" />' +
+      '<button type="button" class="btn btn-sm picker-select-visible">' + esc(t('manager.select_visible')) + '</button>' +
+      '<button type="button" class="btn btn-sm picker-clear-selection">' + esc(t('manager.clear_selection')) + '</button>' +
+      '<button type="button" class="btn btn-sm picker-add-selected">' + esc(t('manager.add_selected')) + '</button>' +
       '<button type="button" class="btn btn-sm picker-add-all">' + esc(t('model.picker_add_all')) + '</button>' +
       '<button type="button" class="btn btn-sm picker-close">' + esc(t('common.close')) + '</button>' +
     '</div>' +
     '<div class="picker-list">' +
-      (items.map((dm) => {
-        const added = have.has(dm.id);
-        return '<button type="button" class="picker-chip' + (added ? ' added' : '') + '" data-mid="' + esc(dm.id) + '" ' + (added ? 'disabled' : '') + '>' + (added ? '✓ ' : '+ ') + esc(dm.id) + '</button>';
-      }).join('') || '<span class="mut">' + esc(t('model.picker_empty')) + '</span>') +
+      (items.map((dm) => '<label class="picker-review-row"><input type="checkbox" class="picker-review-select" data-mid="' + esc(dm.id) + '" ' + (disc.selected?.[dm.id] ? 'checked' : '') + ' /><button type="button" class="picker-chip" data-mid="' + esc(dm.id) + '">+ ' + esc(dm.id) + '</button></label>').join('') || '<span class="mut">' + esc(t('model.picker_empty')) + '</span>') +
     '</div>' +
   '</div>';
 }
@@ -4073,8 +4096,10 @@ function renderModelRow(p, m, mi) {
   const testRes = test
     ? '<span class="m-test-res ' + (test.ok ? 'ok' : 'err') + '" role="status" aria-live="polite" title="' + esc(test.err || '') + '">' + (test.ok ? '✓ ' + (Number(test.ms) || 0) + 'ms' : esc(t('model.test_failed_short'))) + '</span>'
     : '';
+  const selected = !!state.modelSelection?.[p.id]?.[m.id];
   return '<div class="model-item" data-mi="' + mi + '" data-mkey="' + esc(key) + '">' +
     '<div class="model-row">' +
+      '<input type="checkbox" class="mm-model-select" aria-label="' + esc(t('manager.select_model', { id: m.id })) + '" data-mid="' + esc(m.id) + '" ' + (selected ? 'checked' : '') + ' />' +
       '<label class="switch">' +
         '<input type="checkbox" class="m-en" aria-label="' + esc(t('model.enable_aria', { id: m.id })) + '" ' + (m.enabled ? 'checked' : '') + ' />' +
         '<span class="switch-track" aria-hidden="true"></span>' +
@@ -4197,6 +4222,13 @@ function bindProviderEvents() {
             if (state.openSettings[p.id]) { state.openSettings[newId] = true; delete state.openSettings[p.id]; }
             if (state.openProvAdvanced[p.id]) { state.openProvAdvanced[newId] = true; delete state.openProvAdvanced[p.id]; }
             if (state.discovered[p.id]) { state.discovered[newId] = state.discovered[p.id]; delete state.discovered[p.id]; }
+            if (!state.config.providers.some((provider) => provider !== p && provider.id === newId)) {
+              if (state.modelSelection[p.id]) {
+                state.modelSelection[newId] = { ...state.modelSelection[p.id] };
+                delete state.modelSelection[p.id];
+              }
+              if (state.modelManagerFilter[p.id]) { state.modelManagerFilter[newId] = state.modelManagerFilter[p.id]; delete state.modelManagerFilter[p.id]; }
+            }
             for (const m of p.models || []) {
               const oldKey = p.id + '::' + m.id;
               const nextKey = newId + '::' + m.id;
@@ -4238,6 +4270,13 @@ function bindProviderEvents() {
       const newId = box.querySelector('.m-id').value.trim();
       if (newId && newId !== m.id) {
         if (state.openModel[oldKey]) { state.openModel[p.id + '::' + newId] = true; delete state.openModel[oldKey]; }
+        const selectedModels = state.modelSelection[p.id];
+        if (selectedModels && Object.prototype.hasOwnProperty.call(selectedModels, m.id)) {
+          const wasSelected = selectedModels[m.id];
+          delete selectedModels[m.id];
+          delete selectedModels[newId];
+          if (wasSelected) selectedModels[newId] = true;
+        }
         holdPoolId(m);
         m.id = newId;
       }
@@ -4451,7 +4490,7 @@ function bindProviderEvents() {
         const defaultThinkingMode = geminiThinkingMode(p.api, dm.id);
         const efforts = (dm.reasoningEfforts && dm.reasoningEfforts.length) ? dm.reasoningEfforts : ['low', 'medium', 'high'];
         p.models.push({
-          id: dm.id, alias: uniqueAlias(dm.id), name: dm.name || dm.id, enabled: true,
+          id: dm.id, alias: uniqueAlias(dm.id), name: dm.name || dm.id, enabled: false,
           inputs: (dm.inputs && dm.inputs.length) ? dm.inputs : ['text'],
           reasoning: modelReasoning,
           thinking: { mode: modelReasoning ? defaultThinkingMode : 'off', efforts, defaultLevel: dm.defaultEffort || 'high' },
@@ -4460,44 +4499,101 @@ function bindProviderEvents() {
         });
         return true;
       };
-      const bindPickerChips = () => {
-        picker.querySelectorAll('.picker-chip:not(.added)').forEach((chip) => {
-          chip.onclick = () => {
-            const dm = (disc.models || []).find((x) => x.id === chip.dataset.mid);
-            if (dm && addDiscovered(dm)) {
-              markDirty(true);
-              renderProviders();
-              rerenderRoutingFormPreservingDrafts();
-            }
-          };
-        });
-      };
-      picker.querySelector('.picker-filter').addEventListener('input', (e) => {
-        disc.filter = e.target.value;
-        const listEl = picker.querySelector('.picker-list');
-        const have = new Set((p.models || []).map((m) => m.id));
-        const filter = disc.filter.toLowerCase();
-        const items = (disc.models || []).filter((dm) => !filter || String(dm.id || '').toLowerCase().includes(filter));
-        listEl.innerHTML = items.map((dm) => {
-          const added = have.has(dm.id);
-          return '<button type="button" class="picker-chip' + (added ? ' added' : '') + '" data-mid="' + esc(dm.id) + '" ' + (added ? 'disabled' : '') + '>' + (added ? '✓ ' : '+ ') + esc(dm.id) + '</button>';
-        }).join('') || '<span class="mut">' + esc(t('model.picker_empty')) + '</span>';
-        bindPickerChips();
-      });
-      bindPickerChips();
-      picker.querySelector('.picker-add-all').onclick = () => {
-        let n = 0;
-        for (const dm of disc.models || []) if (addDiscovered(dm)) n++;
+      const addSelectedDiscovered = (models) => {
+        let added = 0;
+        for (const dm of models) if (addDiscovered(dm)) added++;
+        disc.selected = {};
         markDirty(true);
         renderProviders();
         rerenderRoutingFormPreservingDrafts();
-        toast(n ? t('model.added_many_toast', { count: n }) : t('model.all_added_toast'));
+        toast(added ? t('model.added_many_toast', { count: added }) : t('model.all_added_toast'));
       };
-      picker.querySelector('.picker-close').onclick = () => {
-        delete state.discovered[getP().id];
-        renderProviders();
+      const visibleCandidates = () => {
+        const have = new Set((p.models || []).map((m) => m.id));
+        const query = String(disc.filter || '').toLowerCase();
+        return (disc.models || []).filter((dm) => !have.has(dm.id) && (!query || String(dm.id || '').toLowerCase().includes(query)));
       };
+      const bindReviewItems = () => {
+        picker.querySelectorAll('.picker-review-select').forEach((box) => {
+          box.onchange = () => { disc.selected = disc.selected || {}; disc.selected[box.dataset.mid] = box.checked; };
+        });
+        picker.querySelectorAll('.picker-chip').forEach((chip) => {
+          chip.onclick = () => {
+            const dm = (disc.models || []).find((x) => x.id === chip.dataset.mid);
+            if (dm && addDiscovered(dm)) { markDirty(true); renderProviders(); rerenderRoutingFormPreservingDrafts(); }
+          };
+        });
+      };
+      const renderReviewItems = () => {
+        const items = visibleCandidates();
+        picker.querySelector('.picker-list').innerHTML = items.map((dm) => '<label class="picker-review-row"><input type="checkbox" class="picker-review-select" data-mid="' + esc(dm.id) + '" ' + (disc.selected?.[dm.id] ? 'checked' : '') + ' /><button type="button" class="picker-chip" data-mid="' + esc(dm.id) + '">+ ' + esc(dm.id) + '</button></label>').join('') || '<span class="mut">' + esc(t('model.picker_empty')) + '</span>';
+        bindReviewItems();
+      };
+      picker.querySelector('.picker-filter').addEventListener('input', (e) => { disc.filter = e.target.value; renderReviewItems(); });
+      picker.querySelector('.picker-select-visible').onclick = () => {
+        disc.selected = disc.selected || {};
+        for (const dm of visibleCandidates()) disc.selected[dm.id] = true;
+        renderReviewItems();
+      };
+      picker.querySelector('.picker-clear-selection').onclick = () => { disc.selected = {}; renderReviewItems(); };
+      picker.querySelector('.picker-add-selected').onclick = () => addSelectedDiscovered((disc.models || []).filter((dm) => disc.selected?.[dm.id]));
+      picker.querySelector('.picker-add-all').onclick = () => addSelectedDiscovered(visibleCandidates());
+      picker.querySelector('.picker-close').onclick = () => { delete state.discovered[getP().id]; renderProviders(); };
+      bindReviewItems();
     }
+
+    const selectedForProvider = () => {
+      const currentProvider = getP();
+      const selected = state.modelSelection[currentProvider?.id] || {};
+      return (currentProvider?.models || []).filter((model) => selected[model.id]);
+    };
+    const applyBulk = (action) => {
+      const models = selectedForProvider();
+      if (!models.length) return;
+      if (action === 'enable' || action === 'disable') models.forEach((model) => { model.enabled = action === 'enable'; });
+      if (action === 'hide') models.forEach((model) => { model.hidden = true; });
+      if (action === 'unhide') models.forEach((model) => { model.hidden = false; });
+      if (action === 'delete') {
+        const currentProvider = getP();
+        for (const model of models) {
+          removeFromPools(currentProvider, model);
+          delete state.openModel[currentProvider.id + '::' + model.id];
+          delete state.modelTest[currentProvider.id + '::' + model.id];
+        }
+        const ids = new Set(models.map((model) => model.id));
+        currentProvider.models = currentProvider.models.filter((model) => !ids.has(model.id));
+      }
+      state.modelSelection[getP().id] = {};
+      markDirty(true);
+      renderProviders();
+      rerenderRoutingFormPreservingDrafts();
+    };
+    card.querySelectorAll('.mm-model-select').forEach((box) => {
+      box.onchange = () => {
+        const currentProvider = getP();
+        state.modelSelection[currentProvider.id] = state.modelSelection[currentProvider.id] || {};
+        state.modelSelection[currentProvider.id][box.dataset.mid] = box.checked;
+      };
+    });
+    card.querySelector('.mm-filter-all').onclick = () => { state.modelManagerFilter[getP().id] = 'all'; renderProviders(); };
+    card.querySelector('.mm-filter-hidden').onclick = () => { state.modelManagerFilter[getP().id] = 'hidden'; renderProviders(); };
+    card.querySelector('.mm-select-all').onclick = () => {
+      const currentProvider = getP();
+      const filter = state.modelManagerFilter[currentProvider.id] || 'all';
+      const visibleModels = (currentProvider.models || []).filter((model) => filter !== 'hidden' || !!model.hidden);
+      state.modelSelection[currentProvider.id] = Object.fromEntries(visibleModels.map((model) => [model.id, true]));
+      renderProviders();
+    };
+    card.querySelector('.mm-deselect-all').onclick = () => { state.modelSelection[getP().id] = {}; renderProviders(); };
+    card.querySelector('.mm-enable').onclick = () => applyBulk('enable');
+    card.querySelector('.mm-disable').onclick = () => applyBulk('disable');
+    card.querySelector('.mm-hide').onclick = () => applyBulk('hide');
+    card.querySelector('.mm-unhide').onclick = () => applyBulk('unhide');
+    card.querySelector('.mm-delete').onclick = async () => {
+      const count = selectedForProvider().length;
+      if (!count) return;
+      if (await confirmAction(t('manager.confirm_delete', { count }), t('manager.delete'), t('model.remove_title'))) applyBulk('delete');
+    };
 
     const addHdrBtn = card.querySelector('.p-add-hdr');
     if (addHdrBtn) {
@@ -5682,7 +5778,14 @@ async function fetchModelsForProvider(pi, btn) {
     if (!res.ok) throw new Error(res.error || t('provider.discovery_failed'));
     const discovered = res.models || [];
     if (!discovered.length) { toast(t('provider.no_models_returned'), 'err'); return; }
-    state.discovered[p.id] = { models: discovered, filter: '' };
+    const configuredIds = new Set((p.models || []).map((model) => model.id));
+    const previous = state.discovered[p.id] || {};
+    const selected = previous.selected || {};
+    state.discovered[p.id] = {
+      models: discovered.filter((model) => !configuredIds.has(model.id)),
+      filter: previous.filter || '',
+      selected: Object.fromEntries(discovered.filter((model) => !configuredIds.has(model.id) && selected[model.id]).map((model) => [model.id, true])),
+    };
     renderProviders();
     toast(t('provider.discovered_count', { count: discovered.length }));
   } catch (err) {
