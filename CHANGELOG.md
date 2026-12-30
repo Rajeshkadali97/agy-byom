@@ -6,8 +6,13 @@ All notable changes to **agy-byom** are documented here. Format follows
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
+### Fixed
+- **MCP tool arguments no longer arrive empty.** Nested free-form objects in tool schemas (such as `call_mcp_tool.Arguments`) no longer get an empty `"properties": {}`, which could make models send `{}`. Present since 1.0.1 ([#132](https://github.com/minhdevtry/agy-byom/issues/132), [#133](https://github.com/minhdevtry/agy-byom/pull/133)). Thanks [@Ming191](https://github.com/Ming191).
+
 ### Added
-- **Termux (Android)**: an `android-arm64` release binary, picked by `get.sh` and the npm installer. In Termux agy-byom reads DNS servers and CA certificates from `$PREFIX`, and `install` skips the background service instead of failing on a missing `systemctl`. See [docs/TERMUX.md](docs/TERMUX.md) ([#126](https://github.com/minhdevtry/agy-byom/issues/126)).
+- **Termux (Android), experimental** (not yet tested on a real phone): an `android-arm64` release binary, picked by `get.sh` and the npm installer. In Termux agy-byom reads DNS servers and CA certificates from `$PREFIX`, and `install` skips the background service instead of failing on a missing `systemctl`. See [docs/TERMUX.md](docs/TERMUX.md) ([#126](https://github.com/minhdevtry/agy-byom/issues/126)).
 
 ## [1.6.0] - 2026-12-29
 

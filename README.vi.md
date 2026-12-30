@@ -524,6 +524,7 @@ Muốn góp mặt? Đọc [Tự build từ mã nguồn & đóng góp](#tự-buil
 - [aabbfa](https://github.com/aabbfa) — test gateway dùng API key ([PR #103](https://github.com/minhdevtry/agy-byom/pull/103))
 - [kang49](https://github.com/kang49) — xác nhận CA bundle trên Windows ([PR #111](https://github.com/minhdevtry/agy-byom/pull/111))
 - [null000000000](https://github.com/null000000000) — chẩn đoán CA bundle trên Windows ([PR #98](https://github.com/minhdevtry/agy-byom/pull/98))
+- [Ming191](https://github.com/Ming191) — sửa schema tool lồng nhau ([PR #133](https://github.com/minhdevtry/agy-byom/pull/133))
 - [JIUSHIQINGSHAN](https://github.com/JIUSHIQINGSHAN) — đề xuất cho transport upstream theo `HTTP_PROXY` và test hồi quy ([PR #38](https://github.com/minhdevtry/agy-byom/pull/38))
 - [khoalx18](https://github.com/khoalx18) — chẩn đoán lỗi `MissingSessionID` của OpenCode Go ([Issue #31](https://github.com/minhdevtry/agy-byom/issues/31))
 - [NVUAcademy](https://github.com/NVUAcademy) — chẩn đoán lỗi trình cài trên Windows PowerShell 5.1 ([Issue #34](https://github.com/minhdevtry/agy-byom/issues/34))

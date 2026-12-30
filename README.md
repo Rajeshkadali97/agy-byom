@@ -526,6 +526,7 @@ Want to join them? Read [Build from source & contributing](#build-from-source--c
 - [aabbfa](https://github.com/aabbfa) — API-key gateway tests ([PR #103](https://github.com/minhdevtry/agy-byom/pull/103))
 - [kang49](https://github.com/kang49) — Windows CA bundle confirmation ([PR #111](https://github.com/minhdevtry/agy-byom/pull/111))
 - [null000000000](https://github.com/null000000000) — Windows CA bundle diagnosis ([PR #98](https://github.com/minhdevtry/agy-byom/pull/98))
+- [Ming191](https://github.com/Ming191) — nested tool-schema fix ([PR #133](https://github.com/minhdevtry/agy-byom/pull/133))
 - [JIUSHIQINGSHAN](https://github.com/JIUSHIQINGSHAN) — `HTTP_PROXY` upstream transport proposal and regression test ([PR #38](https://github.com/minhdevtry/agy-byom/pull/38))
 - [khoalx18](https://github.com/khoalx18) — OpenCode Go `MissingSessionID` diagnosis ([Issue #31](https://github.com/minhdevtry/agy-byom/issues/31))
 - [NVUAcademy](https://github.com/NVUAcademy) — Windows PowerShell 5.1 installer diagnosis ([Issue #34](https://github.com/minhdevtry/agy-byom/issues/34))

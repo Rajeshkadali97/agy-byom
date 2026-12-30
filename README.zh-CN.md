@@ -487,6 +487,7 @@ make cross              # 交叉编译发行版二进制 + SHA256SUMS.txt，输�
 - [aabbfa](https://github.com/aabbfa) — API key 网关测试 ([PR #103](https://github.com/minhdevtry/agy-byom/pull/103))
 - [kang49](https://github.com/kang49) — Windows CA 证书包确认 ([PR #111](https://github.com/minhdevtry/agy-byom/pull/111))
 - [null000000000](https://github.com/null000000000) — Windows CA 证书包诊断 ([PR #98](https://github.com/minhdevtry/agy-byom/pull/98))
+- [Ming191](https://github.com/Ming191) — 嵌套工具 schema 修复 ([PR #133](https://github.com/minhdevtry/agy-byom/pull/133))
 - [JIUSHIQINGSHAN](https://github.com/JIUSHIQINGSHAN) — `HTTP_PROXY` upstream transport proposal and regression test ([PR #38](https://github.com/minhdevtry/agy-byom/pull/38))
 - [khoalx18](https://github.com/khoalx18) — OpenCode Go `MissingSessionID` diagnosis ([Issue #31](https://github.com/minhdevtry/agy-byom/issues/31))
 - [NVUAcademy](https://github.com/NVUAcademy) — Windows PowerShell 5.1 installer diagnosis ([Issue #34](https://github.com/minhdevtry/agy-byom/issues/34))
