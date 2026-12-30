@@ -718,6 +718,16 @@
   }
   .m-test-res.ok { color: var(--by-success); }
   .m-test-res.err { color: var(--by-error); }
+  .m-test-res.warn { color: var(--by-warn, #d97706); }
+  .m-test-res.mut { color: var(--by-fg-muted); }
+  .m-test-err {
+    font-size: var(--text-2xs);
+    color: var(--by-fg-muted);
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 
   /* Forms */
   .toolbar {
@@ -918,6 +928,20 @@
   .picker-chip:hover:not(.added) { border-color: var(--by-primary); background: var(--by-hover); }
   .picker-chip.added { opacity: 0.55; cursor: default; color: var(--by-success); }
   .model-manager-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .model-test-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+    padding: 6px 8px;
+    border: 1px solid var(--by-line);
+    border-radius: var(--r-sm);
+    background: var(--by-bg-subtle, rgba(127,127,127,0.05));
+    font-size: var(--text-xs);
+  }
+  .model-test-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--by-fg-muted); }
+  .mm-concurrency { width: auto; min-width: 48px; padding: 2px 6px; font-size: var(--text-xs); }
   .picker-review-row { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border: 1px solid var(--by-line); border-radius: var(--r-sm); }
   .picker-review-select, .mm-model-select { accent-color: var(--by-primary); }
 
@@ -2121,7 +2145,9 @@ const state = {
   discovered: {},        // provider ID -> { models: [], filter: '', selected: {} }
   modelSelection: {},    // provider ID -> selected configured model IDs
   modelManagerFilter: {}, // provider ID -> 'all' | 'hidden' configured model view
-  modelTest: {},         // provider ID::model ID -> { ok, ms, err }
+  modelTest: {},         // provider ID::model ID -> { ok, status, ms, statusCode, err, testedAt }
+  providerTestMeta: {},  // provider ID -> { lastTestedAt, concurrency }
+  providerTestRun: {},   // provider ID -> { running, tested, total, controller }
   pricingErrors: {},     // provider ID::model ID -> error string
   feedQF: '',
   feedSearch: '',
@@ -2432,12 +2458,13 @@ function markDirty(v = true, rerenderCatalog = true) {
 }
 
 /* ---------- API Client ---------- */
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, extraOpts = null) {
   const opts = {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   };
+  if (extraOpts && extraOpts.signal) opts.signal = extraOpts.signal;
   let res;
   if (window.sidecar && typeof window.sidecar.fetch === 'function') {
     res = await window.sidecar.fetch(path, opts);
@@ -3934,6 +3961,147 @@ function renderChart(buckets) {
 }
 
 /* ---------- Connect: Providers & Progressive Disclosure ---------- */
+function classifyModelTestResult(res, err) {
+  const now = Date.now();
+  if (!err && res && res.ok) {
+    return {
+      ok: true,
+      status: 'working',
+      ms: Number(res.latencyMs) || 0,
+      statusCode: Number(res.statusCode) || 200,
+      err: '',
+      testedAt: now,
+    };
+  }
+  const statusCode = Number(res?.statusCode || err?.status || 0);
+  const rawErr = String(res?.error || err?.message || t('common.unknown_error'));
+  const lower = rawErr.toLowerCase();
+  let status = 'failed';
+  if (statusCode === 408 || statusCode === 504 || /timeout|timed out|deadline exceeded|context deadline|etimedout/i.test(lower)) {
+    status = 'timeout';
+  } else if (statusCode === 429 || /rate.?limit|too many requests|quota exceeded|429/i.test(lower)) {
+    status = 'ratelimit';
+  }
+  return {
+    ok: false,
+    status,
+    ms: Number(res?.latencyMs) || 0,
+    statusCode,
+    err: rawErr,
+    testedAt: now,
+  };
+}
+
+function conciseTestError(err) {
+  const clean = String(err || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean.length > 56 ? clean.slice(0, 53) + '...' : clean;
+}
+
+function formatTestTimestamp(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return new Date(ts).toISOString();
+  }
+}
+
+function clearProviderTestResults(pid) {
+  if (!pid) return;
+  const run = state.providerTestRun[pid];
+  if (run && run.controller) {
+    try { run.controller.abort(); } catch {}
+  }
+  delete state.providerTestRun[pid];
+  if (state.providerTestMeta[pid]) {
+    state.providerTestMeta[pid] = { ...state.providerTestMeta[pid], lastTestedAt: 0 };
+  }
+  const prefix = pid + '::';
+  for (const key of Object.keys(state.modelTest)) {
+    if (key.startsWith(prefix)) delete state.modelTest[key];
+  }
+}
+
+async function runProviderModelTests(p, targetModels) {
+  if (!p) return;
+  const pid = p.id;
+  const models = (targetModels || p.models || []).filter(Boolean);
+  if (!models.length) {
+    toast(t('manager.no_models_to_test'), 'err');
+    return;
+  }
+  if (state.providerTestRun[pid]?.running) return;
+  const concurrency = Math.max(1, Math.min(5, Number(state.providerTestMeta[pid]?.concurrency) || 2));
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : { signal: { aborted: false }, abort() { this.signal.aborted = true; } };
+  state.providerTestRun[pid] = { running: true, tested: 0, total: models.length, controller };
+  renderProviders();
+
+  let cursor = 0;
+  let working = 0;
+  let failed = 0;
+  let transient = 0;
+
+  const worker = async () => {
+    while (cursor < models.length) {
+      if (controller.signal.aborted) return;
+      const m = models[cursor++];
+      if (!m) continue;
+      const key = pid + '::' + m.id;
+      try {
+        const res = await api('/api/test', 'POST', {
+          providerId: p.id, modelId: m.id, baseUrl: p.baseUrl, api: p.api,
+          auth: p.auth, apiKey: p.apiKey, accountId: p.accountId || '', customHeaders: p.customHeaders || {},
+        }, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const result = classifyModelTestResult(res, null);
+        state.modelTest[key] = result;
+        if (result.status === 'working') working++;
+        else if (result.status === 'failed') failed++;
+        else transient++;
+      } catch (err) {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+        const result = classifyModelTestResult(null, err);
+        state.modelTest[key] = result;
+        if (result.status === 'failed') failed++;
+        else transient++;
+      }
+      if (state.providerTestRun[pid]) {
+        state.providerTestRun[pid].tested++;
+      }
+      state.providerTestMeta[pid] = {
+        ...(state.providerTestMeta[pid] || {}),
+        concurrency,
+        lastTestedAt: Date.now(),
+      };
+      renderProviders();
+    }
+  };
+
+  const workers = Array.from({ length: Math.min(concurrency, models.length) }, () => worker());
+  await Promise.all(workers);
+
+  const run = state.providerTestRun[pid];
+  const wasAborted = controller.signal.aborted;
+  const tested = run ? run.tested : 0;
+  const total = models.length;
+  delete state.providerTestRun[pid];
+  if (tested > 0) {
+    state.providerTestMeta[pid] = {
+      ...(state.providerTestMeta[pid] || {}),
+      concurrency,
+      lastTestedAt: Date.now(),
+    };
+  }
+  renderProviders();
+  renderModelCatalog();
+  if (wasAborted) {
+    toast(t('manager.test_cancelled', { tested, total }));
+  } else {
+    toast(t('manager.test_done', { tested, total, working, failed, transient }), failed > 0 ? 'err' : 'ok');
+  }
+}
+
 function renderProviders() {
   if (typeof document === 'undefined') return;
   const host = $('#providers-list');
@@ -3966,6 +4134,20 @@ function renderProviders() {
     const managerFilter = state.modelManagerFilter[pid] || 'all';
     const managerModels = (p.models || []).map((model, index) => ({ model, index })).filter(({ model }) => managerFilter !== 'hidden' || !!model.hidden);
     const discoveredCount = (disc?.models || []).filter((m) => !(p.models || []).some((configured) => configured.id === m.id)).length;
+    const testRun = state.providerTestRun[pid];
+    const testMeta = state.providerTestMeta[pid] || {};
+    const testConcurrency = Number(testMeta.concurrency) || 2;
+    let workingCount = 0;
+    let failedCount = 0;
+    let transientCount = 0;
+    for (const m of p.models || []) {
+      const tr = state.modelTest[pid + '::' + m.id];
+      if (!tr) continue;
+      if (tr.status === 'working' || (tr.status === undefined && tr.ok)) workingCount++;
+      else if (tr.status === 'timeout' || tr.status === 'ratelimit') transientCount++;
+      else failedCount++;
+    }
+    const testedAny = workingCount + failedCount + transientCount > 0;
 
     return '<div class="prov-card" data-pi="' + pi + '" data-pid="' + esc(pid) + '">' +
       '<div class="prov-head">' +
@@ -3979,6 +4161,9 @@ function renderProviders() {
           '<span class="badge b-gray">' + esc(t('manager.counts', { total: approvedCount + discoveredCount, approved: approvedCount, hidden: hiddenCount, discovered: discoveredCount })) + '</span>' +
         '</div>' +
         '<div class="prov-actions">' +
+          (testRun?.running
+            ? '<button type="button" class="btn btn-sm danger p-test-cancel">' + esc(t('manager.test_cancel')) + '</button>'
+            : '<button type="button" class="btn btn-sm btn-primary p-test-all">' + esc(t('manager.test_all')) + '</button>') +
           '<button type="button" class="ghost-btn sm p-probe" aria-label="' + esc(t('provider.test_aria', { name: p.name || p.id })) + '">' + esc(t('common.test')) + '</button>' +
           '<button type="button" class="ghost-btn sm p-test-tools" aria-label="' + esc(t('provider.test_tools_aria', { name: p.name || p.id })) + '">' + esc(t('common.test_tools')) + '</button>' +
           '<button type="button" class="btn btn-sm p-toggle">' + esc(settingsOpen ? t('common.close') : t('common.settings')) + '</button>' +
@@ -4043,6 +4228,26 @@ function renderProviders() {
         '<button type="button" class="btn btn-sm p-fetch-models">' + esc(t('provider.fetch')) + '</button>' +
       '</div>' +
       (disc ? renderModelPicker(p, disc) : '') +
+      '<div class="model-test-bar">' +
+        '<label class="model-test-meta">' + esc(t('manager.concurrency')) +
+          '<select class="mm-concurrency" ' + (testRun?.running ? 'disabled' : '') + '>' +
+            [1, 2, 3, 5].map((n) => '<option value="' + n + '" ' + (testConcurrency === n ? 'selected' : '') + '>' + n + '</option>').join('') +
+          '</select>' +
+        '</label>' +
+        (testRun?.running
+          ? '<span class="model-test-meta" role="status" aria-live="polite">' + esc(t('manager.test_progress', { tested: testRun.tested, total: testRun.total })) + '</span>'
+          : (testedAny
+              ? '<span class="model-test-meta">' + esc(t('manager.test_summary', { working: workingCount, failed: failedCount, transient: transientCount })) + '</span>' +
+                (testMeta.lastTestedAt ? '<span class="model-test-meta">' + esc(t('manager.last_tested', { time: formatTestTimestamp(testMeta.lastTestedAt) })) + '</span>' : '')
+              : '')) +
+        '<span class="spacer"></span>' +
+        ((failedCount + transientCount > 0 && !testRun?.running)
+          ? '<button type="button" class="btn btn-sm p-retest-failed">' + esc(t('manager.retest_failed')) + '</button>' : '') +
+        (failedCount > 0
+          ? '<button type="button" class="btn btn-sm mm-select-failed">' + esc(t('manager.select_failed')) + '</button>' +
+            '<button type="button" class="btn btn-sm danger mm-delete-failed">' + esc(t('manager.delete_failed')) + ' (' + failedCount + ')</button>'
+          : '') +
+      '</div>' +
       '<div class="model-manager-actions">' +
         '<button type="button" class="btn btn-sm mm-filter-all" aria-pressed="' + (managerFilter === 'all') + '">' + esc(t('manager.filter_all')) + '</button>' +
         '<button type="button" class="btn btn-sm mm-filter-hidden" aria-pressed="' + (managerFilter === 'hidden') + '">' + esc(t('manager.filter_hidden', { count: hiddenCount })) + '</button>' +
@@ -4093,9 +4298,20 @@ function renderModelRow(p, m, mi) {
     (m.hidden ? '<span class="badge b-gray">' + esc(t('model.badge_hidden')) + '</span>' : '') +
     (m.reasoning ? '<span class="badge b-gray">' + esc(t('model.badge_reasoning')) + '</span>' : '') +
     ((m.inputs || []).includes('image') ? '<span class="badge b-gray">' + esc(t('model.badge_vision')) + '</span>' : '');
-  const testRes = test
-    ? '<span class="m-test-res ' + (test.ok ? 'ok' : 'err') + '" role="status" aria-live="polite" title="' + esc(test.err || '') + '">' + (test.ok ? '✓ ' + (Number(test.ms) || 0) + 'ms' : esc(t('model.test_failed_short'))) + '</span>'
-    : '';
+  const testStatus = test ? (test.status || (test.ok ? 'working' : 'failed')) : 'not_tested';
+  let testRes = '<span class="m-test-res mut" role="status" aria-live="polite">' + esc(t('manager.status_not_tested')) + '</span>';
+  if (testStatus === 'working') {
+    testRes = '<span class="m-test-res ok" role="status" aria-live="polite">✓ ' + esc(t('manager.status_working')) + ' · ' + (Number(test.ms) || 0) + 'ms</span>';
+  } else if (testStatus === 'timeout') {
+    testRes = '<span class="m-test-res warn" role="status" aria-live="polite" title="' + esc(test.err || '') + '">' + esc(t('manager.status_timeout')) + (test.ms ? ' · ' + Number(test.ms) + 'ms' : '') + '</span>' +
+      (test.err ? '<span class="m-test-err" title="' + esc(test.err) + '">' + esc(conciseTestError(test.err)) + '</span>' : '');
+  } else if (testStatus === 'ratelimit') {
+    testRes = '<span class="m-test-res warn" role="status" aria-live="polite" title="' + esc(test.err || '') + '">' + esc(t('manager.status_ratelimit')) + (test.ms ? ' · ' + Number(test.ms) + 'ms' : '') + '</span>' +
+      (test.err ? '<span class="m-test-err" title="' + esc(test.err) + '">' + esc(conciseTestError(test.err)) + '</span>' : '');
+  } else if (testStatus === 'failed') {
+    testRes = '<span class="m-test-res err" role="status" aria-live="polite" title="' + esc(test.err || '') + '">' + esc(t('manager.status_failed')) + (test.ms ? ' · ' + Number(test.ms) + 'ms' : '') + '</span>' +
+      (test.err ? '<span class="m-test-err" title="' + esc(test.err) + '">' + esc(conciseTestError(test.err)) + '</span>' : '');
+  }
   const selected = !!state.modelSelection?.[p.id]?.[m.id];
   return '<div class="model-item" data-mi="' + mi + '" data-mkey="' + esc(key) + '">' +
     '<div class="model-row">' +
@@ -4228,6 +4444,8 @@ function bindProviderEvents() {
                 delete state.modelSelection[p.id];
               }
               if (state.modelManagerFilter[p.id]) { state.modelManagerFilter[newId] = state.modelManagerFilter[p.id]; delete state.modelManagerFilter[p.id]; }
+              if (state.providerTestMeta[p.id]) { state.providerTestMeta[newId] = state.providerTestMeta[p.id]; delete state.providerTestMeta[p.id]; }
+              if (state.providerTestRun[p.id]) { state.providerTestRun[newId] = state.providerTestRun[p.id]; delete state.providerTestRun[p.id]; }
             }
             for (const m of p.models || []) {
               const oldKey = p.id + '::' + m.id;
@@ -4240,6 +4458,7 @@ function bindProviderEvents() {
             card.dataset.pid = newId;
           }
         }
+        const prevConnSig = JSON.stringify([p.baseUrl || '', p.api || '', p.auth || '', p.apiKey || '', p.accountId || '', p.customHeaders || {}]);
         p.name = body.querySelector('.p-name').value.trim();
         p.baseUrl = body.querySelector('.p-url').value.trim();
         p.api = body.querySelector('.p-api').value;
@@ -4257,6 +4476,10 @@ function bindProviderEvents() {
           if (k) hdrs[k] = v;
         });
         p.customHeaders = hdrs;
+        const nextConnSig = JSON.stringify([p.baseUrl || '', p.api || '', p.auth || '', p.apiKey || '', p.accountId || '', p.customHeaders || {}]);
+        if (nextConnSig !== prevConnSig) {
+          clearProviderTestResults(p.id);
+        }
       }
       if (mark) markDirty(true);
     };
@@ -4270,6 +4493,7 @@ function bindProviderEvents() {
       const newId = box.querySelector('.m-id').value.trim();
       if (newId && newId !== m.id) {
         if (state.openModel[oldKey]) { state.openModel[p.id + '::' + newId] = true; delete state.openModel[oldKey]; }
+        if (state.modelTest[oldKey]) { state.modelTest[p.id + '::' + newId] = state.modelTest[oldKey]; delete state.modelTest[oldKey]; }
         const selectedModels = state.modelSelection[p.id];
         if (selectedModels && Object.prototype.hasOwnProperty.call(selectedModels, m.id)) {
           const wasSelected = selectedModels[m.id];
@@ -4385,11 +4609,13 @@ function bindProviderEvents() {
             providerId: p.id, modelId: m.id, baseUrl: p.baseUrl, api: p.api,
             auth: p.auth, apiKey: p.apiKey, accountId: p.accountId || '', customHeaders: p.customHeaders || {},
           });
-          state.modelTest[key] = { ok: !!res.ok, ms: res.latencyMs || 0, err: res.error || '' };
+          state.modelTest[key] = classifyModelTestResult(res, null);
+          state.providerTestMeta[p.id] = { ...(state.providerTestMeta[p.id] || {}), lastTestedAt: Date.now() };
           if (res.ok) toast(p.id + '/' + m.id + ' OK (' + (res.latencyMs || 0) + 'ms)');
           else toast(t('model.test_failed_toast', { id: m.id, error: res.error || t('common.unknown_error') }), 'err');
         } catch (err) {
-          state.modelTest[key] = { ok: false, ms: 0, err: err.message };
+          state.modelTest[key] = classifyModelTestResult(null, err);
+          state.providerTestMeta[p.id] = { ...(state.providerTestMeta[p.id] || {}), lastTestedAt: Date.now() };
           toast(t('model.test_error_toast', { error: err.message }), 'err');
         }
         renderProviders();
@@ -4416,6 +4642,87 @@ function bindProviderEvents() {
       };
     });
 
+    const testAllBtn = card.querySelector('.p-test-all');
+    if (testAllBtn) {
+      testAllBtn.onclick = () => {
+        syncProvBody(false);
+        const p = getP();
+        runProviderModelTests(p, p?.models || []);
+      };
+    }
+    const testCancelBtn = card.querySelector('.p-test-cancel');
+    if (testCancelBtn) {
+      testCancelBtn.onclick = () => {
+        const p = getP();
+        const run = p && state.providerTestRun[p.id];
+        if (run && run.controller) run.controller.abort();
+      };
+    }
+    const retestFailedBtn = card.querySelector('.p-retest-failed');
+    if (retestFailedBtn) {
+      retestFailedBtn.onclick = () => {
+        syncProvBody(false);
+        const p = getP();
+        if (!p) return;
+        const targets = (p.models || []).filter((m) => {
+          const st = state.modelTest[p.id + '::' + m.id]?.status;
+          return st === 'failed' || st === 'timeout' || st === 'ratelimit';
+        });
+        runProviderModelTests(p, targets);
+      };
+    }
+    const concurrencySel = card.querySelector('.mm-concurrency');
+    if (concurrencySel) {
+      concurrencySel.onchange = () => {
+        const p = getP();
+        if (!p) return;
+        state.providerTestMeta[p.id] = {
+          ...(state.providerTestMeta[p.id] || {}),
+          concurrency: Math.max(1, Math.min(5, Number(concurrencySel.value) || 2)),
+        };
+      };
+    }
+    const selectFailedBtn = card.querySelector('.mm-select-failed');
+    if (selectFailedBtn) {
+      selectFailedBtn.onclick = () => {
+        const p = getP();
+        if (!p) return;
+        const failedModels = (p.models || []).filter((m) => state.modelTest[p.id + '::' + m.id]?.status === 'failed');
+        if (!failedModels.length) {
+          toast(t('manager.no_failed_models'));
+          return;
+        }
+        state.modelSelection[p.id] = Object.fromEntries(failedModels.map((m) => [m.id, true]));
+        renderProviders();
+      };
+    }
+    const deleteFailedBtn = card.querySelector('.mm-delete-failed');
+    if (deleteFailedBtn) {
+      deleteFailedBtn.onclick = async () => {
+        const p = getP();
+        if (!p) return;
+        const failedModels = (p.models || []).filter((m) => state.modelTest[p.id + '::' + m.id]?.status === 'failed');
+        if (!failedModels.length) {
+          toast(t('manager.no_failed_models'));
+          return;
+        }
+        const listText = failedModels.map((m) => '• ' + m.id).join('\n');
+        if (!(await confirmAction(t('manager.confirm_delete_failed', { count: failedModels.length, list: listText }), t('manager.delete_failed'), t('model.remove_title')))) return;
+        const curP = getP();
+        if (!curP) return;
+        const ids = new Set(failedModels.map((m) => m.id));
+        for (const model of failedModels) {
+          removeFromPools(curP, model);
+          delete state.openModel[curP.id + '::' + model.id];
+          delete state.modelTest[curP.id + '::' + model.id];
+          if (state.modelSelection[curP.id]) delete state.modelSelection[curP.id][model.id];
+        }
+        curP.models = (curP.models || []).filter((model) => !ids.has(model.id));
+        markDirty(true);
+        renderProviders();
+        rerenderRoutingFormPreservingDrafts();
+      };
+    }
     card.querySelector('.p-toggle').onclick = () => {
       const p = getP();
       state.openSettings[p.id] = !state.openSettings[p.id];
@@ -4446,6 +4753,8 @@ function bindProviderEvents() {
       delete state.openSettings[targetPid];
       delete state.openProvAdvanced[targetPid];
       delete state.discovered[targetPid];
+      clearProviderTestResults(targetPid);
+      delete state.providerTestMeta[targetPid];
       removeFromPools(all[curPi]);
       state.config.providers.splice(curPi, 1);
       markDirty(true);
